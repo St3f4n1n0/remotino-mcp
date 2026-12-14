@@ -1,0 +1,127 @@
+// Copyright (c) 2026 St3f4n1n0
+// SPDX-License-Identifier: MIT
+
+package main
+
+import (
+	"image"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
+	"testing"
+)
+
+func TestParseKeys(t *testing.T) {
+	for _, c := range []string{"ctrl+c", "alt+f4", "win+r", "ctrl+shift+esc", "enter", "f12", "pagedown", "a", "9"} {
+		if k, err := parseKeys(c); err != nil || len(k) == 0 {
+			t.Errorf("%q: %v", c, err)
+		}
+	}
+	for _, c := range []string{"ctrl+", "f25", "foo", "f1x", "+"} {
+		if _, err := parseKeys(c); err == nil {
+			t.Errorf("%q dovrebbe fallire", c)
+		}
+	}
+}
+
+func TestCoordinateMapping(t *testing.T) {
+	lastShot = shotMap{originX: -1920, originY: 0, scale: 1.5, w: 1280, h: 720, valid: true}
+	defer func() { lastShot = shotMap{} }()
+	if x, y, _ := toScreen(0, 0); x != -1920 || y != 0 {
+		t.Fatalf("origine: %d,%d", x, y)
+	}
+	if x, y, _ := toScreen(1279, 719); x != -1 || y != 1079 {
+		t.Fatalf("angolo: %d,%d", x, y)
+	}
+	if a, b, ok := fromScreen(-1920+960, 540); !ok || a != 640 || b != 360 {
+		t.Fatalf("inverso: %d,%d", a, b)
+	}
+	if _, _, err := toScreen(1280, 0); err == nil {
+		t.Fatal("fuori dallo screenshot dovrebbe fallire")
+	}
+}
+
+func TestAllowList(t *testing.T) {
+	n, err := parseAllow("10.0.0.0/24, 192.168.1.5")
+	if err != nil || len(n) != 2 {
+		t.Fatal(err)
+	}
+	allowed = n
+	defer func() { allowed = nil }()
+	cases := map[string]bool{"10.0.0.7:5555": true, "10.0.1.7:1": false, "192.168.1.5:9": true, "127.0.0.1:1": true}
+	for addr, want := range cases {
+		if ipAllowed(addr) != want {
+			t.Errorf("%s: atteso %v", addr, want)
+		}
+	}
+	if _, err := parseAllow("abc"); err == nil {
+		t.Error("abc dovrebbe fallire")
+	}
+}
+
+func TestDiscoveryProofBindsFields(t *testing.T) {
+	a := discoveryProof("tok", "n1", "pc", 1, []string{"10.0.0.2"})
+	for _, b := range []string{
+		discoveryProof("tok2", "n1", "pc", 1, []string{"10.0.0.2"}),
+		discoveryProof("tok", "n2", "pc", 1, []string{"10.0.0.2"}),
+		discoveryProof("tok", "n1", "pc2", 1, []string{"10.0.0.2"}),
+		discoveryProof("tok", "n1", "pc", 2, []string{"10.0.0.2"}),
+		discoveryProof("tok", "n1", "pc", 1, []string{"10.0.0.3"}),
+	} {
+		if a == b {
+			t.Fatal("la prova deve cambiare con token, nonce, host, porta e IP")
+		}
+	}
+}
+
+func TestGuard(t *testing.T) {
+	var last atomic.Int64
+	ok := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(200) })
+	h := guard(ok, "segreto-segreto-1", &last)
+	do := func(auth, origin, remote string) int {
+		r := httptest.NewRequest("POST", "/mcp", nil)
+		r.RemoteAddr = remote
+		if auth != "" {
+			r.Header.Set("Authorization", auth)
+		}
+		if origin != "" {
+			r.Header.Set("Origin", origin)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w.Code
+	}
+	if c := do("Bearer segreto-segreto-1", "", "10.0.0.1:1"); c != 200 {
+		t.Fatalf("token giusto: %d", c)
+	}
+	if c := do("Bearer segreto-segreto-1", "http://evil", "10.0.0.1:1"); c != 403 {
+		t.Fatalf("Origin: %d", c)
+	}
+	if c := do("", "", "10.0.0.2:1"); c != 401 {
+		t.Fatalf("senza token: %d", c)
+	}
+	for i := 0; i < 10; i++ {
+		do("Bearer sbagliato", "", "10.0.0.3:1")
+	}
+	if c := do("Bearer segreto-segreto-1", "", "10.0.0.3:1"); c != 429 {
+		t.Fatalf("dopo troppi tentativi: %d", c)
+	}
+	if c := do("Bearer segreto-segreto-1", "", "10.0.0.4:1"); c != 200 {
+		t.Fatalf("altro IP non deve essere bloccato: %d", c)
+	}
+}
+
+func TestDrawElementsClipping(t *testing.T) {
+	img := image.NewRGBA(image.Rect(0, 0, 320, 200))
+	m := shotMap{originX: 0, originY: 0, scale: 2, w: 320, h: 200, valid: true}
+	drawElements(img, m, []uiElem{{X: -50, Y: -50, W: 100, H: 100, id: 1}, {X: 5000, Y: 5000, W: 10, H: 10, id: 2}, {X: 600, Y: 380, W: 200, H: 200, id: 3}})
+}
+
+func TestTruncateUTF8(t *testing.T) {
+	s := truncate("àèìòù", 3)
+	for _, r := range s {
+		if r == '�' {
+			t.Fatal("carattere spezzato")
+		}
+	}
+}

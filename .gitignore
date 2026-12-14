@@ -1,0 +1,5 @@
+dist/
+*.exe
+*.zip
+*.log
+labtoken.txt
