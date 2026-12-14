@@ -74,10 +74,11 @@ foreach ($cfgPath in $targets) {
     $cfg.mcpServers.PSObject.Properties.Remove($legacy)
     Write-Host "Rimossa la vecchia voce '$legacy'."
   }
-  if ($cfg.mcpServers.PSObject.Properties.Name -contains 'remotino-bridge') {
-    $cfg.mcpServers.remotino-bridge = $entry
+  $key = 'remotino-bridge'
+  if ($cfg.mcpServers.PSObject.Properties.Name -contains $key) {
+    $cfg.mcpServers.$key = $entry
   } else {
-    $cfg.mcpServers | Add-Member -NotePropertyName remotino-bridge -NotePropertyValue $entry
+    $cfg.mcpServers | Add-Member -NotePropertyName $key -NotePropertyValue $entry
   }
 
   $json = $cfg | ConvertTo-Json -Depth 20
