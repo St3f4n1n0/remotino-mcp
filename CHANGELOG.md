@@ -1,5 +1,22 @@
 # Changelog
 
+## 2.0.0 — 2026-12-19
+
+### Remote mode
+- New `-mode remoto` (or interactive choice at startup): the agent downloads
+  the latest cloudflared into %TEMP% at startup, exposes itself through a
+  temporary Cloudflare quick tunnel and removes cloudflared on exit. No
+  account, no domain, no permanent file; the public URL changes on every
+  start. In remote mode the agent binds to 127.0.0.1 only.
+- `-mode lan` keeps the previous behaviour (LAN, no download).
+- `lab_connect` in the bridge accepts a full `https://...trycloudflare.com`
+  URL for remote connections.
+
+### Internationalisation
+- Console texts are bilingual (Italian/English) with automatic locale
+  detection; `REMOTINO_LANG=it|en` forces the language.
+- All code comments and AI-facing tool descriptions in English.
+
 ## 1.0.0 — 2026-12-14
 
 First public release.

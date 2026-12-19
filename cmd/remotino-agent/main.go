@@ -1,18 +1,18 @@
 // Copyright (c) 2026 St3f4n1n0
 // SPDX-License-Identifier: MIT
 
-// remotino-agent — MCP server one-shot per l'assistenza remota di PC Windows.
+// remotino-agent — one-shot MCP server for remote PC assistance.
 //
-// Si avvia sul PC assistito, espone un MCP server via Streamable HTTP sulla
-// LAN, protetto da un token generato a ogni avvio (o da un token di
-// laboratorio passato con -token / REMOTINO_TOKEN). Non installa nulla, non
-// scrive nel registro, non crea servizi: il processo muore con la finestra
-// che lo ha avviato (o dopo un periodo di inattività).
+// It starts on the assisted PC and exposes an MCP server over Streamable HTTP,
+// protected by a token generated at every start (or a lab token passed with
+// -token / REMOTINO_TOKEN). It installs nothing, writes no registry keys and
+// creates no services: the process dies with the window that started it (or
+// after an idle timeout).
 //
-// All'avvio chiede i privilegi di amministratore; se l'utente rifiuta parte
-// comunque con le funzioni che non ne hanno bisogno, e i privilegi si possono
-// richiedere più tardi da remoto (tool request_elevation) senza cambiare
-// token né porta.
+// At startup it asks for administrator privileges; if declined it continues
+// with the features that don't need them, and privileges can be requested
+// later from the remote (request_elevation tool) without changing token or
+// port.
 package main
 
 import (
@@ -37,19 +37,19 @@ import (
 	mcp "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// version è impostata in fase di build con -ldflags "-X main.version=...".
+// version is set at build time with -ldflags "-X main.version=...".
 var version = "dev"
 
 const (
 	defaultPort    = 38711
-	maxBodyBytes   = 16 << 20 // 16 MB per richiesta (write_file incluso)
-	exitHandedOff  = 3        // il processo ha passato il testimone a un'istanza elevata
+	maxBodyBytes   = 16 << 20 // 16 MB per request (write_file included)
+	exitHandedOff  = 3        // the process handed off to an elevated instance
 	handoffTimeout = 30 * time.Second
 )
 
 var auditPath = filepath.Join(os.TempDir(), "remotino-agent-audit.log")
 
-// Funzioni di pulizia eseguite una sola volta all'uscita (firewall, ecc.).
+// Cleanup functions run once on exit (firewall, tunnel, ...).
 var (
 	cleanupMu    sync.Mutex
 	cleanupFuncs []func()
@@ -82,8 +82,9 @@ func fatalf(format string, args ...any) {
 	exit(1)
 }
 
-// config raccoglie le opzioni effettive, necessarie anche per il riavvio elevato.
+// config holds the effective options, also needed for the elevated restart.
 type config struct {
+	mode       string
 	port       int
 	token      string
 	fixedToken bool
@@ -99,10 +100,11 @@ type config struct {
 
 var cfg config
 
-// childArgs ricostruisce la riga di comando per l'istanza elevata: stessa
-// porta, stesso token, stesse opzioni.
+// childArgs rebuilds the command line for the elevated instance: same
+// port, same token, same options.
 func childArgs(port int) []string {
 	args := []string{
+		"-mode", cfg.mode,
 		"-port", fmt.Sprint(port),
 		"-idle", cfg.idle.String(),
 		fmt.Sprintf("-fw=%v", cfg.fw),
@@ -130,20 +132,21 @@ func childArgs(port int) []string {
 func main() {
 	log.SetFlags(log.Ltime)
 	var (
-		portFlag      = flag.Int("port", defaultPort, "porta TCP di ascolto (0 = porta casuale)")
-		tokenFlag     = flag.String("token", "", "token di laboratorio fisso (default: variabile REMOTINO_TOKEN, altrimenti token casuale monouso)")
-		sessionToken  = flag.String("session-token", "", "uso interno: token monouso ereditato al riavvio elevato")
-		idleFlag      = flag.Duration("idle", 4*time.Hour, "il processo termina dopo questo periodo di inattività")
-		fwFlag        = flag.Bool("fw", true, "apre temporaneamente il firewall (serve amministratore) e lo richiude all'uscita")
-		discoveryFlag = flag.Bool("discovery", true, "risponde alla ricerca automatica di remotino-bridge in LAN (UDP 38712)")
-		screenFlag    = flag.Bool("screen", true, "abilita schermo, mouse, tastiera, finestre e interfaccia")
-		controlFlag   = flag.String("control", "shared", "shared = Claude si ferma se l'utente usa mouse/tastiera; full = Claude agisce sempre")
-		allowFlag     = flag.String("allow", "", "IP o reti ammessi, separati da virgola (es. 10.0.0.0/24,192.168.1.5); vuoto = tutti")
-		denyFlag      = flag.String("deny", "", "tool da disattivare, separati da virgola (es. shell_exec,write_file)")
-		awakeFlag     = flag.Bool("awake", true, "impedisce sospensione, spegnimento schermo e blocco per inattività finché remotino-agent è aperto")
-		elevateFlag   = flag.Bool("elevate", true, "all'avvio chiede i privilegi di amministratore (se rifiutati parte comunque)")
-		handoffFlag   = flag.Bool("handoff", false, "uso interno: attende che la porta si liberi (riavvio elevato)")
-		versionFlag   = flag.Bool("version", false, "mostra la versione ed esce")
+		portFlag      = flag.Int("port", defaultPort, "TCP listen port (0 = random port)")
+		modeFlag      = flag.String("mode", "", "network mode: lan (default) or remoto (temporary Cloudflare tunnel)")
+		tokenFlag     = flag.String("token", "", "fixed lab token (default: REMOTINO_TOKEN env var, otherwise random one-shot token)")
+		sessionToken  = flag.String("session-token", "", "internal: one-shot token inherited on elevated restart")
+		idleFlag      = flag.Duration("idle", 4*time.Hour, "the process exits after this idle period")
+		fwFlag        = flag.Bool("fw", true, "temporarily opens the firewall (needs admin) and closes it on exit")
+		discoveryFlag = flag.Bool("discovery", true, "answers automatic discovery from remotino-bridge on the LAN (UDP 38712)")
+		screenFlag    = flag.Bool("screen", true, "enables screen, mouse, keyboard, windows and UI")
+		controlFlag   = flag.String("control", "shared", "shared = the AI stops when the user moves mouse/keyboard; full = the AI always acts")
+		allowFlag     = flag.String("allow", "", "allowed IPs or networks, comma separated (e.g. 10.0.0.0/24,192.168.1.5); empty = all")
+		denyFlag      = flag.String("deny", "", "tools to disable, comma separated (e.g. shell_exec,write_file)")
+		awakeFlag     = flag.Bool("awake", true, "prevents sleep, screen off and idle lock while remotino-agent is open")
+		elevateFlag   = flag.Bool("elevate", true, "asks for administrator privileges at startup (continues anyway if declined)")
+		handoffFlag   = flag.Bool("handoff", false, "internal: waits for the port to be free (elevated restart)")
+		versionFlag   = flag.Bool("version", false, "prints the version and exits")
 	)
 	flag.Parse()
 	if *versionFlag {
@@ -151,8 +154,19 @@ func main() {
 		return
 	}
 
-	cfg = config{port: *portFlag, idle: *idleFlag, fw: *fwFlag, discovery: *discoveryFlag,
+	// Language override: REMOTINO_LANG=it|en forces the console language.
+	switch strings.ToLower(os.Getenv("REMOTINO_LANG")) {
+	case "it":
+		isItalian = true
+	case "en":
+		isItalian = false
+	}
+
+	cfg = config{mode: modePrompt(*modeFlag), port: *portFlag, idle: *idleFlag, fw: *fwFlag, discovery: *discoveryFlag,
 		screen: *screenFlag, awake: *awakeFlag, control: *controlFlag, allow: *allowFlag, deny: *denyFlag}
+	if cfg.mode != "lan" && cfg.mode != "remoto" {
+		log.Fatalf("-mode must be lan or remoto")
+	}
 
 	switch {
 	case *tokenFlag != "":
@@ -164,19 +178,19 @@ func main() {
 	default:
 		b := make([]byte, 16)
 		if _, err := rand.Read(b); err != nil {
-			log.Fatalf("generazione token: %v", err)
+			log.Fatalf("token generation: %v", err)
 		}
 		cfg.token = hex.EncodeToString(b)
 	}
 	if cfg.fixedToken && len(cfg.token) < 16 {
-		log.Fatalf("il token di laboratorio deve avere almeno 16 caratteri")
+		log.Fatalf("the lab token must have at least 16 characters")
 	}
 
 	switch cfg.control {
 	case "shared", "full":
 		controlPolicy = cfg.control
 	default:
-		log.Fatalf("-control deve essere shared o full")
+		log.Fatalf("-control must be shared or full")
 	}
 	allowNets, err := parseAllow(cfg.allow)
 	if err != nil {
@@ -190,35 +204,44 @@ func main() {
 		}
 	}
 
-	// Privilegi: si chiedono all'avvio; se l'utente rifiuta si prosegue.
+	// Privileges: asked at startup; if declined we continue.
 	admin := isAdmin()
 	elevNote := ""
 	if !admin && *elevateFlag {
-		fmt.Println("Richiesta dei privilegi di amministratore (consigliati: SMART, firewall, finestre elevate)...")
+		fmt.Println(tr("Richiesta dei privilegi di amministratore (consigliati: SMART, firewall, finestre elevate)...",
+			"Requesting administrator privileges (recommended: SMART, firewall, elevated windows)..."))
 		switch err := relaunchElevated(childArgs(cfg.port)); {
 		case err == nil:
-			fmt.Println("remotino-agent prosegue come amministratore in una nuova finestra.")
+			fmt.Println(tr("remotino-agent prosegue come amministratore in una nuova finestra.",
+				"remotino-agent continues as administrator in a new window."))
 			time.Sleep(1500 * time.Millisecond)
 			os.Exit(exitHandedOff)
 		case errors.Is(err, errElevationDeclined):
-			elevNote = "privilegi rifiutati all'avvio: si possono richiedere più tardi da remoto"
+			elevNote = tr("privilegi rifiutati all'avvio: si possono richiedere più tardi da remoto",
+				"privileges declined at startup: they can be requested later from the remote")
 		default:
-			elevNote = "elevazione non riuscita: " + err.Error()
+			elevNote = tr("elevazione non riuscita: ", "elevation failed: ") + err.Error()
 		}
 	}
 
-	// Ctrl+C, chiusura della finestra (CTRL_CLOSE_EVENT → SIGTERM), logoff.
+	// Ctrl+C, window close (CTRL_CLOSE_EVENT → SIGTERM), logoff.
 	sigs := make(chan os.Signal, 1)
 	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
 	go func() {
 		s := <-sigs
-		log.Printf("segnale %v: chiusura", s)
+		log.Printf(tr("segnale %v: chiusura", "signal %v: closing"), s)
 		exit(0)
 	}()
 
-	ln, err := listen(cfg.port, *handoffFlag)
+	// In remote mode the agent is only reachable from the local tunnel.
+	bindHost := ""
+	if cfg.mode == "remoto" {
+		bindHost = "127.0.0.1"
+	}
+	ln, err := listen(bindHost, cfg.port, *handoffFlag)
 	if err != nil {
-		log.Fatalf("listen sulla porta %d: %v (prova con -port 0 per una porta libera)", cfg.port, err)
+		log.Fatalf(tr("listen sulla porta %d: %v (prova con -port 0 per una porta libera)",
+			"listen on port %d: %v (try -port 0 for a free port)"), cfg.port, err)
 	}
 	port := ln.Addr().(*net.TCPAddr).Port
 
@@ -231,38 +254,52 @@ func main() {
 		&mcp.StreamableHTTPOptions{SessionTimeout: cfg.idle},
 	), cfg.token, &lastActivity)
 
-	fwStatus := "disattivata (-fw=false)"
-	if cfg.fw {
+	// Remote mode: temporary Cloudflare tunnel (URL changes on every start).
+	tunnelURL := ""
+	if cfg.mode == "remoto" {
+		if err := downloadCloudflared(); err != nil {
+			fatalf("%v", err)
+		}
+		cmd, u, err := startCloudflared(port)
+		if err != nil {
+			fatalf("%v", err)
+		}
+		tunnelURL = u
+		onExit(func() { stopCloudflared(cmd) })
+	}
+
+	fwStatus := tr("disattivata (-fw=false)", "disabled (-fw=false)")
+	if cfg.fw && cfg.mode == "lan" {
 		fwStatus = openFirewall(port, cfg.discovery, admin)
 	}
-	awakeStatus := "disattivato (-awake=false)"
+	awakeStatus := tr("disattivato (-awake=false)", "disabled (-awake=false)")
 	if cfg.awake {
 		awakeStatus = startKeepAwake()
 	}
-	discStatus := "disattivata"
-	if cfg.discovery {
+	discStatus := tr("disattivata", "disabled")
+	if cfg.discovery && cfg.mode == "lan" {
 		discStatus = startDiscoveryResponder(port, cfg.fixedToken)
 	}
 
-	// Watchdog di inattività: il processo non deve sopravvivere alla sessione.
+	// Idle watchdog: the process must not survive the session.
 	go func() {
 		for {
 			time.Sleep(30 * time.Second)
 			if time.Since(time.Unix(0, lastActivity.Load())) > cfg.idle {
-				log.Printf("inattività oltre %s: chiusura", cfg.idle)
+				log.Printf(tr("inattività oltre %s: chiusura", "idle over %s: closing"), cfg.idle)
 				exit(0)
 			}
 		}
 	}()
 
-	printBanner(port, admin, elevNote, fwStatus, discStatus, awakeStatus)
+	printBanner(port, admin, elevNote, fwStatus, discStatus, awakeStatus, tunnelURL)
 
 	srv := &http.Server{
 		Handler:           root,
 		ReadHeaderTimeout: 15 * time.Second,
 		IdleTimeout:       5 * time.Minute,
 		MaxHeaderBytes:    64 << 10,
-		ErrorLog:          log.New(discardWriter{}, "", 0), // niente rumore in console da scanner di rete
+		ErrorLog:          log.New(discardWriter{}, "", 0), // no console noise from network scanners
 	}
 	if err := srv.Serve(ln); err != nil {
 		fatalf("server: %v", err)
@@ -273,11 +310,11 @@ type discardWriter struct{}
 
 func (discardWriter) Write(p []byte) (int, error) { return len(p), nil }
 
-// listen apre la porta; in handoff riprova finché l'istanza precedente la libera.
-func listen(port int, handoff bool) (net.Listener, error) {
+// listen opens the port; on handoff it retries until the previous instance frees it.
+func listen(host string, port int, handoff bool) (net.Listener, error) {
 	deadline := time.Now().Add(handoffTimeout)
 	for {
-		ln, err := net.Listen("tcp", fmt.Sprintf(":%d", port))
+		ln, err := net.Listen("tcp", net.JoinHostPort(host, fmt.Sprint(port)))
 		if err == nil || !handoff || time.Now().After(deadline) {
 			return ln, err
 		}
@@ -286,7 +323,7 @@ func listen(port int, handoff bool) (net.Listener, error) {
 }
 
 // ---------------------------------------------------------------------------
-// Protezione HTTP: IP ammessi, Origin, token, limiti, tentativi falliti
+// HTTP protection: allowed IPs, Origin, token, limits, failed attempts
 // ---------------------------------------------------------------------------
 
 type failInfo struct {
@@ -313,8 +350,8 @@ func guard(next http.Handler, token string, lastActivity *atomic.Int64) http.Han
 			http.Error(w, `{"error":"forbidden"}`, http.StatusForbidden)
 			return
 		}
-		// Un browser invia sempre Origin: blocca richieste da pagine web
-		// (DNS rebinding, CSRF). I client MCP non lo inviano.
+		// Browsers always send Origin: blocks requests from web pages
+		// (DNS rebinding, CSRF). MCP clients don't send it.
 		if r.Header.Get("Origin") != "" {
 			http.Error(w, `{"error":"forbidden origin"}`, http.StatusForbidden)
 			return
@@ -345,7 +382,7 @@ func guard(next http.Handler, token string, lastActivity *atomic.Int64) http.Han
 			n := fails[host].count
 			mu.Unlock()
 			if n == 1 || n == maxFails {
-				log.Printf("ATTENZIONE: token errato da %s (%d tentativi)", host, n)
+				log.Printf(tr("ATTENZIONE: token errato da %s (%d tentativi)", "WARNING: wrong token from %s (%d attempts)"), host, n)
 			}
 			http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
 			return
@@ -356,10 +393,10 @@ func guard(next http.Handler, token string, lastActivity *atomic.Int64) http.Han
 		seen[host] = true
 		mu.Unlock()
 		if first {
-			log.Printf("Collegato: %s", host)
+			log.Printf(tr("Collegato: %s", "Connected: %s"), host)
 		}
 
-		// Solo le richieste autenticate tengono vivo l'agente.
+		// Only authenticated requests keep the agent alive.
 		lastActivity.Store(time.Now().UnixNano())
 		r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
 		next.ServeHTTP(w, r)
@@ -368,8 +405,8 @@ func guard(next http.Handler, token string, lastActivity *atomic.Int64) http.Han
 
 // ---------------------------------------------------------------------------
 
-// printBanner stampa a schermo URL, token e istruzioni per il collegamento.
-func printBanner(port int, admin bool, elevNote, fwStatus, discStatus, awakeStatus string) {
+// printBanner prints URL, token and connection instructions on the console.
+func printBanner(port int, admin bool, elevNote, fwStatus, discStatus, awakeStatus, tunnelURL string) {
 	ips := lanIPv4()
 	if len(ips) == 0 {
 		ips = []string{"127.0.0.1"}
@@ -379,57 +416,78 @@ func printBanner(port int, admin bool, elevNote, fwStatus, discStatus, awakeStat
 	var b strings.Builder
 	line := strings.Repeat("=", 66)
 	fmt.Fprintln(&b, line)
-	fmt.Fprintf(&b, " remotino-agent %s — assistenza remota — PC: %s\n", version, host)
+	fmt.Fprintf(&b, " remotino-agent %s — %s — PC: %s\n", version,
+		tr("assistenza remota", "remote assistance"), host)
 	fmt.Fprintln(&b, line)
-	fmt.Fprintln(&b, " In ascolto su:")
-	for _, ip := range ips {
-		fmt.Fprintf(&b, "   http://%s:%d/mcp\n", ip, port)
+	if cfg.mode == "remoto" {
+		fmt.Fprintln(&b, tr(" Modalità: REMOTO (tunnel Cloudflare temporaneo)", " Mode: REMOTE (temporary Cloudflare tunnel)"))
+		fmt.Fprintln(&b, tr(" URL pubblico (valido finché questa finestra è aperta):", " Public URL (valid while this window is open):"))
+		fmt.Fprintf(&b, "   %s\n", tunnelURL)
+		fmt.Fprintln(&b, tr(" cloudflared scaricato in TEMP, rimosso all'uscita", " cloudflared downloaded to TEMP, removed on exit"))
+	} else {
+		fmt.Fprintln(&b, tr(" Modalità: LAN", " Mode: LAN"))
+		fmt.Fprintln(&b, tr(" In ascolto su:", " Listening on:"))
+		for _, ip := range ips {
+			fmt.Fprintf(&b, "   http://%s:%d/mcp\n", ip, port)
+		}
 	}
 	if admin {
-		fmt.Fprintln(&b, " Privilegi: AMMINISTRATORE")
+		fmt.Fprintln(&b, tr(" Privilegi: AMMINISTRATORE", " Privileges: ADMINISTRATOR"))
 	} else {
-		fmt.Fprintln(&b, " Privilegi: utente standard — SMART, firewall automatico e finestre")
-		fmt.Fprintln(&b, "            elevate non disponibili; Claude può richiederli più tardi")
+		fmt.Fprintln(&b, tr(" Privilegi: utente standard — SMART, firewall automatico e finestre",
+			" Privileges: standard user — SMART, automatic firewall and elevated"))
+		fmt.Fprintln(&b, tr("            elevate non disponibili; l'AI può richiederli più tardi",
+			"            windows unavailable; the AI can request them later"))
 		if elevNote != "" {
 			fmt.Fprintf(&b, "            (%s)\n", elevNote)
 		}
 	}
-	fmt.Fprintf(&b, " Firewall: %s\n", fwStatus)
-	fmt.Fprintf(&b, " Ricerca automatica (remotino-bridge): %s\n", discStatus)
-	fmt.Fprintf(&b, " PC sempre sveglio: %s\n", awakeStatus)
+	fmt.Fprintf(&b, " %s: %s\n", tr("Firewall", "Firewall"), fwStatus)
+	fmt.Fprintf(&b, " %s: %s\n", tr("Ricerca automatica (remotino-bridge)", "Automatic discovery (remotino-bridge)"), discStatus)
+	fmt.Fprintf(&b, " %s: %s\n", tr("PC sempre sveglio", "PC always awake"), awakeStatus)
 	if len(allowed) > 0 {
 		var nets []string
 		for _, n := range allowed {
 			nets = append(nets, n.String())
 		}
-		fmt.Fprintf(&b, " IP ammessi: %s\n", strings.Join(nets, ", "))
+		fmt.Fprintf(&b, " %s: %s\n", tr("IP ammessi", "Allowed IPs"), strings.Join(nets, ", "))
 	}
 	if cfg.screen {
-		fmt.Fprintf(&b, " Schermo, mouse e tastiera: ABILITATI, controllo %s\n", map[string]string{
-			"shared": "condiviso (Claude si ferma se usi mouse/tastiera)", "full": "completo"}[controlPolicy])
+		fmt.Fprintf(&b, " %s: %s\n", tr("Schermo, mouse e tastiera", "Screen, mouse and keyboard"),
+			tr("ABILITATI, controllo ", "ENABLED, control ")+map[string]string{
+				"shared": tr("condiviso (l'AI si ferma se usi mouse/tastiera)", "shared (the AI stops when you use mouse/keyboard)"),
+				"full":   tr("completo", "full")}[controlPolicy])
 	} else {
-		fmt.Fprintln(&b, " Schermo, mouse e tastiera: disabilitati (-screen=false)")
+		fmt.Fprintln(&b, tr(" Schermo, mouse e tastiera: disabilitati (-screen=false)",
+			" Screen, mouse and keyboard: disabled (-screen=false)"))
 	}
 	fmt.Fprintln(&b)
 	if cfg.fixedToken {
-		fmt.Fprintln(&b, " Token: token di laboratorio (impostato con -token / REMOTINO_TOKEN)")
+		fmt.Fprintln(&b, tr(" Token: token di laboratorio (impostato con -token / REMOTINO_TOKEN)",
+			" Token: lab token (set with -token / REMOTINO_TOKEN)"))
 		fmt.Fprintln(&b)
-		fmt.Fprintln(&b, " In chat basta dire a Claude: \"collegati al PC "+host+"\"")
+		fmt.Fprintln(&b, tr(" In chat basta dire: \"collegati al PC "+host+"\"",
+			"In chat just say: \"connect to PC "+host+"\""))
 	} else {
-		fmt.Fprintln(&b, " Token (valido solo per questa sessione):")
+		fmt.Fprintln(&b, tr(" Token (valido solo per questa sessione):", " Token (valid only for this session):"))
 		fmt.Fprintf(&b, "   %s\n", cfg.token)
 		fmt.Fprintln(&b)
-		fmt.Fprintln(&b, " Da incollare in chat a Claude:")
-		fmt.Fprintf(&b, "   collegati a %s:%d token %s\n", ips[0], port, cfg.token)
+		fmt.Fprintln(&b, tr(" Da incollare in chat:", " Paste in chat:"))
+		if cfg.mode == "remoto" {
+			fmt.Fprintf(&b, "   %s\n", fmt.Sprintf(tr("collegati a %s token %s", "connect to %s token %s"), tunnelURL, cfg.token))
+		} else {
+			fmt.Fprintf(&b, "   %s\n", fmt.Sprintf(tr("collegati a %s:%d token %s", "connect to %s:%d token %s"), ips[0], port, cfg.token))
+		}
 	}
 	fmt.Fprintln(&b)
-	fmt.Fprintf(&b, " Audit log: %s\n", auditPath)
-	fmt.Fprintf(&b, " Termina alla chiusura di questa finestra (o Ctrl+C) o dopo %s di inattività.\n", cfg.idle)
+	fmt.Fprintf(&b, " %s: %s\n", tr("Audit log", "Audit log"), auditPath)
+	fmt.Fprintf(&b, " %s\n", fmt.Sprintf(tr("Termina alla chiusura di questa finestra (o Ctrl+C) o dopo %s di inattività.",
+		"Exits when this window closes (or Ctrl+C) or after %s of inactivity."), cfg.idle))
 	fmt.Fprintln(&b, line)
 	fmt.Print(b.String())
 }
 
-// lanIPv4 restituisce gli IPv4 non-loopback delle interfacce attive.
+// lanIPv4 returns the non-loopback IPv4 addresses of the active interfaces.
 func lanIPv4() []string {
 	var out []string
 	for _, n := range lanNets() {
@@ -438,7 +496,7 @@ func lanIPv4() []string {
 	return out
 }
 
-// lanNets restituisce le reti IPv4 non-loopback delle interfacce attive.
+// lanNets returns the non-loopback IPv4 networks of the active interfaces.
 func lanNets() []*net.IPNet {
 	ifaces, err := net.Interfaces()
 	if err != nil {
@@ -462,7 +520,7 @@ func lanNets() []*net.IPNet {
 	return out
 }
 
-// --- Elenco IP ammessi (-allow) ---------------------------------------------
+// --- Allowed IPs list (-allow) ---------------------------------------------
 
 var allowed []*net.IPNet
 
@@ -482,7 +540,7 @@ func parseAllow(s string) ([]*net.IPNet, error) {
 		}
 		_, n, err := net.ParseCIDR(part)
 		if err != nil {
-			return nil, fmt.Errorf("%q non è un IP o una rete valida", part)
+			return nil, fmt.Errorf("%q is not a valid IP or network", part)
 		}
 		out = append(out, n)
 	}

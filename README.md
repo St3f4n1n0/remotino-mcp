@@ -89,13 +89,14 @@ OpenCode (`~/.config/opencode/opencode.jsonc`):
 ## Agent options
 
 ```
-remotino-agent.exe [-port 38711] [-token T] [-idle 4h] [-elevate=true] [-fw=true]
+remotino-agent.exe [-mode lan|remoto] [-port 38711] [-token T] [-idle 4h] [-elevate=true] [-fw=true]
              [-discovery=true] [-screen=true] [-awake=true]
              [-control shared|full] [-allow CIDR,...] [-deny tool,...] [-version]
 ```
 
 | Option | Meaning |
 |---|---|
+| `-mode` | `lan` (default): LAN only, no download. `remoto`: downloads the latest cloudflared into %TEMP% at startup and exposes a temporary public URL (Cloudflare quick tunnel, no account, no domain); removed on exit. |
 | `-token` / `REMOTINO_TOKEN` | Fixed "lab token" (min. 16 chars) instead of a random one-time token. With `labtoken.txt` next to the launcher, you just say "connect to the PC". |
 | `-elevate` | Ask for admin rights at startup. If refused, start anyway with reduced features. |
 | `-fw` | When elevated, add temporary inbound firewall rules (private/domain profiles only) and remove them on exit. |
@@ -112,8 +113,9 @@ Please read [SECURITY.md](SECURITY.md). In short:
 - Anyone holding the token can fully control the PC with the agent's
   privileges. The token is 128-bit random and per session by default.
 - The traffic is **plain HTTP on the LAN**. Use it on networks you trust (your
-  lab). To reach PCs over the internet use a private overlay (e.g. Tailscale or
-  WireGuard). Never port-forward the agent.
+  lab). For remote PCs use `-mode remoto` (temporary Cloudflare tunnel, HTTPS
+  end-to-end) or a private overlay (e.g. Tailscale or WireGuard). Never
+  port-forward the agent.
 - Browser requests (any `Origin` header) are rejected, which blocks DNS
   rebinding and CSRF. After 10 failed token attempts an IP is locked out for
   one minute, and failed attempts are shown in the console.
@@ -136,8 +138,8 @@ with your own code-signing certificate.
 Requires Go ≥ 1.27 (the toolchain is fetched automatically when needed).
 
 ```bash
-./build.sh 1.0.0        # Linux / macOS / WSL
-.\build.ps1 -Version 1.0.0   # Windows
+./build.sh 2.0.0        # Linux / macOS / WSL
+.\build.ps1 -Version 2.0.0   # Windows
 ```
 
 Packages and `SHA256SUMS.txt` are written to `dist/`. Pushing a `v*` tag builds

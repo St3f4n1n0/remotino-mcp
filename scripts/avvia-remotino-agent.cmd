@@ -1,12 +1,12 @@
 @echo off
 setlocal
-rem Avvia remotino-agent sul PC assistito.
-rem remotino-agent chiede da solo i privilegi di amministratore: se l'utente rifiuta
-rem parte comunque con le funzioni che non ne hanno bisogno.
-rem Token di laboratorio facoltativo: file labtoken.txt (una riga) accanto a questo script.
+rem Starts remotino-agent on the assisted PC.
+rem remotino-agent asks for admin privileges by itself: if the user declines,
+rem it still starts with the features that don't need them.
+rem Optional lab token: labtoken.txt file (one line) next to this script.
 
 pushd "%~dp0"
-title remotino-agent - assistenza remota (NON chiudere durante l'assistenza)
+title remotino-agent - remote assistance (do not close during assistance)
 
 if exist "labtoken.txt" set /p REMOTINO_TOKEN=<"labtoken.txt"
 
@@ -17,9 +17,9 @@ if /i "%PROCESSOR_ARCHITECTURE%"=="ARM64" if exist "remotino-agent-arm64.exe" se
 set "RC=%ERRORLEVEL%"
 popd
 
-rem 3 = proseguito come amministratore in un'altra finestra
+rem 3 = continued as administrator in another window
 if "%RC%"=="3" exit /b 0
 echo.
-echo remotino-agent terminato (codice %RC%).
+echo remotino-agent terminated (code %RC%).
 pause
 exit /b %RC%

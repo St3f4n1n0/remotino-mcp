@@ -22,23 +22,23 @@ func TestVerified(t *testing.T) {
 	ips := []string{"10.0.0.5"}
 	f := found{Host: "PC1", Port: 38711, IPs: ips, From: "10.0.0.5", nonce: "abcd", Proof: proof("tok", "abcd", "PC1", 38711, ips)}
 	if !f.verified("tok") {
-		t.Fatal("risposta autentica rifiutata")
+		t.Fatal("genuine response rejected")
 	}
 	if f.verified("altro") {
-		t.Fatal("token sbagliato accettato")
+		t.Fatal("wrong token accepted")
 	}
 	g := f
-	g.From = "10.0.0.66" // impostore che inoltra una risposta autentica
+	g.From = "10.0.0.66" // impostor relaying a genuine response
 	if g.verified("tok") {
-		t.Fatal("mittente non firmato accettato")
+		t.Fatal("unsigned sender accepted")
 	}
 	h := f
 	h.Port = 1
 	if h.verified("tok") {
-		t.Fatal("porta alterata accettata")
+		t.Fatal("tampered port accepted")
 	}
 	if (found{}).verified("") {
-		t.Fatal("senza token non si verifica nulla")
+		t.Fatal("without a token nothing is verified")
 	}
 }
 
@@ -48,7 +48,7 @@ func TestResolveExplicitURL(t *testing.T) {
 		t.Fatalf("%q %q %v", ep, host, err)
 	}
 	if _, _, err := resolveTarget("file:///etc/passwd", "tok"); err == nil {
-		t.Fatal("schema non http accettato")
+		t.Fatal("non-http schema accepted")
 	}
 	ep, _, _ = resolveTarget("10.0.0.5:4000", "tok")
 	if ep != "http://10.0.0.5:4000/mcp" {

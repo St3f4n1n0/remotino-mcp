@@ -3,10 +3,10 @@
 
 package main
 
-// Tool di controllo dello schermo: screenshot, mouse e tastiera.
-// Le coordinate usate da mouse sono SEMPRE nello spazio in pixel dell'ultimo
-// screenshot restituito (che può essere ridimensionato): la conversione in
-// coordinate reali dello schermo avviene qui.
+// Screen control tools: screenshot, mouse and keyboard.
+// Coordinates used by mouse are ALWAYS in the pixel space of the last
+// screenshot returned (which may be resized): conversion to real screen
+// coordinates happens here.
 
 import (
 	"bytes"
@@ -31,12 +31,12 @@ const (
 	defaultSettleMs  = 600
 )
 
-// Mappatura tra l'ultimo screenshot e lo schermo reale.
+// Mapping between the last screenshot and the real screen.
 type shotMap struct {
-	originX, originY int     // angolo in alto a sinistra dell'area catturata (coordinate schermo)
-	scale            float64 // pixel schermo per pixel screenshot
-	w, h             int     // dimensioni dello screenshot restituito
-	all              bool    // catturati tutti i monitor
+	originX, originY int     // top-left corner of the captured area (screen coordinates)
+	scale            float64 // screen pixels per screenshot pixel
+	w, h             int     // dimensions of the returned screenshot
+	all              bool    // all monitors captured
 	valid            bool
 }
 
@@ -50,10 +50,10 @@ func toScreen(x, y int) (int, int, error) {
 	m := lastShot
 	shotMu.Unlock()
 	if !m.valid {
-		return 0, 0, errors.New("fai prima uno screenshot: le coordinate si riferiscono all'ultimo screenshot")
+		return 0, 0, errors.New("take a screenshot first: coordinates refer to the last screenshot")
 	}
 	if x < 0 || y < 0 || x >= m.w || y >= m.h {
-		return 0, 0, fmt.Errorf("coordinate (%d,%d) fuori dallo screenshot %dx%d", x, y, m.w, m.h)
+		return 0, 0, fmt.Errorf("coordinates (%d,%d) outside the %dx%d screenshot", x, y, m.w, m.h)
 	}
 	sx := m.originX + int(math.Round((float64(x)+0.5)*m.scale-0.5))
 	sy := m.originY + int(math.Round((float64(y)+0.5)*m.scale-0.5))
@@ -77,16 +77,16 @@ func fromScreen(sx, sy int) (int, int, bool) {
 // ---------------------------------------------------------------------------
 
 type screenshotIn struct {
-	Display  string `json:"display,omitempty" jsonschema:"primary (default) = monitor principale; all = tutti i monitor insieme"`
-	MaxWidth int    `json:"max_width,omitempty" jsonschema:"larghezza massima dell'immagine in pixel (default 1280, max 2560); più grande = più dettaglio"`
-	Format   string `json:"format,omitempty" jsonschema:"jpeg (default, leggero) oppure png (testo più nitido)"`
+	Display  string `json:"display,omitempty" jsonschema:"primary (default) = main monitor; all = all monitors together"`
+	MaxWidth int    `json:"max_width,omitempty" jsonschema:"max image width in pixels (default 1280, max 2560); larger = more detail"`
+	Format   string `json:"format,omitempty" jsonschema:"jpeg (default, lighter) or png (sharper text)"`
 }
 
 type shotOpts struct {
 	display  string
 	maxWidth int
 	format   string
-	// annotate, se presente, disegna sull'immagine già ridimensionata.
+	// annotate, if set, draws on the already-resized image.
 	annotate func(dst *image.RGBA, m shotMap)
 }
 
@@ -269,8 +269,8 @@ func mouseTool(_ context.Context, _ *mcp.CallToolRequest, in mouseIn) (*mcp.Call
 // ---------------------------------------------------------------------------
 
 type keyboardIn struct {
-	Text       string `json:"text,omitempty" jsonschema:"testo da digitare così com'è (Unicode; \\n = Invio, \\t = Tab)"`
-	Keys       string `json:"keys,omitempty" jsonschema:"combinazione di tasti, es. enter, ctrl+c, alt+f4, win+r, ctrl+shift+esc; più combinazioni separate da spazio vengono premute in sequenza"`
+	Text       string `json:"text,omitempty" jsonschema:"text to type as-is (Unicode; \\n = Enter, \\t = Tab)"`
+	Keys       string `json:"keys,omitempty" jsonschema:"key combination, e.g. enter, ctrl+c, alt+f4, win+r, ctrl+shift+esc; multiple combinations separated by space are pressed in sequence"`
 	Repeat     int    `json:"repeat,omitempty" jsonschema:"ripete la combinazione keys (default 1, max 50)"`
 	Force      bool   `json:"force,omitempty" jsonschema:"agisce anche se l'utente sta usando il PC (solo con il suo consenso)"`
 	Screenshot *bool  `json:"screenshot,omitempty" jsonschema:"restituisce uno screenshot dopo l'azione (default true)"`

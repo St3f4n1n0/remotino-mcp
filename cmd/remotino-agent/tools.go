@@ -22,7 +22,7 @@ import (
 )
 
 const (
-	maxOutputBytes   = 64 * 1024 // troncamento output shell
+	maxOutputBytes   = 64 * 1024 // shell output truncation
 	maxReportBytes   = 128 * 1024
 	maxFileReadBytes = 512 * 1024
 	maxListEntries   = 500
@@ -30,7 +30,7 @@ const (
 	maxTimeout       = 600 * time.Second
 )
 
-// addTool registra un tool solo se non è escluso con -deny.
+// addTool registers a tool only if it is not excluded with -deny.
 func addTool[In any](s *mcp.Server, deny map[string]bool, t *mcp.Tool, h mcp.ToolHandlerFor[In, any]) {
 	if deny[t.Name] {
 		return
@@ -42,7 +42,7 @@ func newServer(screen bool, deny map[string]bool, canElevate bool, port int) *mc
 	s := mcp.NewServer(&mcp.Implementation{
 		Name:    "remotino-agent",
 		Version: version,
-		Title:   "Remotino Agent — assistenza PC in riparazione",
+		Title:   "Remotino Agent — PC repair assistance",
 	}, nil)
 
 	ro := func(title string) *mcp.ToolAnnotations { return &mcp.ToolAnnotations{Title: title, ReadOnlyHint: true} }
@@ -51,42 +51,42 @@ func newServer(screen bool, deny map[string]bool, canElevate bool, port int) *mc
 	}
 
 	addTool(s, deny, &mcp.Tool{Name: "system_info", Annotations: ro("System info"),
-		Description: "Informazioni di sistema: OS, uptime, CPU, RAM, produttore/modello. Sola lettura."}, systemInfo)
+		Description: "System info: OS, uptime, CPU, RAM, manufacturer/model. Read-only."}, systemInfo)
 	addTool(s, deny, &mcp.Tool{Name: "health_report", Annotations: ro("Health report"),
-		Description: "Report di salute hardware: dischi, contatori SMART/reliability, volumi ed errori recenti nel System event log (disco/NSTOR/storacc). Sola lettura, leggero sul disco."}, healthReport)
+		Description: "Hardware health report: disks, SMART/reliability counters, volumes and recent errors in the System event log (disk/NSTOR/storacc). Read-only, light on disk."}, healthReport)
 	addTool(s, deny, &mcp.Tool{Name: "shell_exec", Annotations: &mcp.ToolAnnotations{Title: "Shell", DestructiveHint: ptr(true), OpenWorldHint: ptr(true)},
-		Description: "Esegue un comando PowerShell sul PC assistito e restituisce stdout/stderr con exit code. Ogni comando viene registrato nell'audit log. Usare con cautela per comandi distruttivi."}, shellExec)
+		Description: "Runs a PowerShell command on the assisted PC and returns stdout/stderr with exit code. Every command is logged in the audit log. Use with care for destructive commands."}, shellExec)
 	addTool(s, deny, &mcp.Tool{Name: "read_file", Annotations: ro("Read file"),
-		Description: "Legge un file di testo (con rilevamento BOM UTF-8/UTF-16) e ne restituisce il contenuto, troncato a una dimensione massima. Sola lettura."}, readFile)
+		Description: "Reads a text file (with UTF-8/UTF-16 BOM detection) and returns its content, truncated to a maximum size. Read-only."}, readFile)
 	addTool(s, deny, &mcp.Tool{Name: "list_dir", Annotations: ro("List directory"),
-		Description: "Elenca il contenuto di una directory (nome, dimensione, data modifica). Sola lettura."}, listDir)
+		Description: "Lists directory contents (name, size, modification date). Read-only."}, listDir)
 	addTool(s, deny, &mcp.Tool{Name: "write_file", Annotations: rw("Write file"),
-		Description: "Scrive (o sovrascrive) un file di testo sul PC assistito. Utile per creare script di riparazione o fix. Registrato nell'audit log."}, writeFile)
+		Description: "Writes (or overwrites) a text file on the assisted PC. Useful for creating repair or fix scripts. Logged in the audit log."}, writeFile)
 
 	if canElevate {
 		addTool(s, deny, &mcp.Tool{Name: "request_elevation", Annotations: rw("Request elevation"),
-			Description: "remotino-agent gira senza privilegi di amministratore: chiede all'utente (finestra UAC sul PC) di concederli. Se accetta, remotino-agent si riavvia elevato con lo stesso token e la stessa porta e il collegamento riprende da solo. Serve per SMART, comandi amministrativi, firewall e finestre elevate. Avvisare prima l'operatore: la finestra UAC va confermata da chi è davanti al PC."}, newElevateTool(port))
+			Description: "remotino-agent runs without administrator privileges: it asks the user (UAC prompt on the PC) to grant them. If accepted, remotino-agent restarts elevated with the same token and same port and the connection resumes on its own. Needed for SMART, admin commands, firewall and elevated windows. Warn the operator first: the UAC prompt must be confirmed by whoever is in front of the PC."}, newElevateTool(port))
 	}
 
 	if screen {
 		addTool(s, deny, &mcp.Tool{Name: "screenshot", Annotations: ro("Screenshot"),
-			Description: "Cattura lo schermo del PC assistito e restituisce un'immagine (ridimensionata a max_width). Le coordinate dei tool mouse si riferiscono all'ultimo screenshot."}, screenshotTool)
+			Description: "Captures the assisted PC's screen and returns an image (resized to max_width). Mouse tool coordinates refer to the last screenshot."}, screenshotTool)
 		addTool(s, deny, &mcp.Tool{Name: "snapshot", Annotations: ro("UI snapshot"),
-			Description: "Elenca gli elementi dell'interfaccia (pulsanti, campi, voci di menu, schede...) della finestra in primo piano tramite UI Automation, ciascuno con un ID numerico da usare con il tool element. Con screenshot=true aggiunge un'immagine con i riquadri numerati. Più affidabile delle coordinate e utilizzabile anche senza visione."}, snapshotTool)
+			Description: "Lists the UI elements (buttons, fields, menu items, tabs...) of the foreground window via UI Automation, each with a numeric ID to use with the element tool. With screenshot=true it adds an image with numbered boxes. More reliable than coordinates and usable even without vision."}, snapshotTool)
 		addTool(s, deny, &mcp.Tool{Name: "element", Annotations: rw("UI element"),
-			Description: "Agisce su un elemento dell'ultimo snapshot tramite il suo ID: click, double_click, right_click, hover, type (scrive testo nel campo, con clear ed enter opzionali)."}, serialized(elementTool))
+			Description: "Acts on an element from the last snapshot by its ID: click, double_click, right_click, hover, type (writes text into the field, with optional clear and enter)."}, serialized(elementTool))
 		addTool(s, deny, &mcp.Tool{Name: "wait_for", Annotations: ro("Wait for"),
-			Description: "Attende che una finestra (titolo) o un testo dell'interfaccia compaia, oppure sparisca (gone=true), fino a timeout_seconds. Utile durante installazioni, riavvii di servizi e caricamenti."}, waitForTool)
+			Description: "Waits for a window (title) or UI text to appear, or to disappear (gone=true), up to timeout_seconds. Useful during installations, service restarts and loading."}, waitForTool)
 		addTool(s, deny, &mcp.Tool{Name: "window", Annotations: rw("Window"),
-			Description: "Gestione finestre: list, focus, minimize, maximize, restore, close, move (posizione/dimensione), launch (avvia programmi, .msc, .cpl, URI ms-settings:)."}, serialized(windowTool))
+			Description: "Window management: list, focus, minimize, maximize, restore, close, move (position/size), launch (start programs, .msc, .cpl, ms-settings: URIs)."}, serialized(windowTool))
 		addTool(s, deny, &mcp.Tool{Name: "mouse", Annotations: rw("Mouse"),
-			Description: "Mouse sul PC assistito: move, left_click, right_click, middle_click, double_click, drag, scroll. Coordinate nello spazio dell'ultimo screenshot. Restituisce uno screenshot dopo l'azione."}, serialized(mouseTool))
+			Description: "Mouse on the assisted PC: move, left_click, right_click, middle_click, double_click, drag, scroll. Coordinates in the last screenshot space. Returns a screenshot after the action."}, serialized(mouseTool))
 		addTool(s, deny, &mcp.Tool{Name: "keyboard", Annotations: rw("Keyboard"),
-			Description: "Tastiera sul PC assistito: digita testo (text) e/o preme combinazioni di tasti (keys, es. ctrl+c, alt+tab, win+r, enter). Restituisce uno screenshot dopo l'azione."}, serialized(keyboardTool))
+			Description: "Keyboard on the assisted PC: types text (text) and/or presses key combos (keys, e.g. ctrl+c, alt+tab, win+r, enter). Returns a screenshot after the action."}, serialized(keyboardTool))
 		addTool(s, deny, &mcp.Tool{Name: "clipboard", Annotations: rw("Clipboard"),
-			Description: "Appunti del PC assistito: get (legge il testo) o set (copia un testo, da incollare poi con ctrl+v)."}, clipboardTool)
+			Description: "Clipboard of the assisted PC: get (read the text) or set (copy a text, to be pasted later with ctrl+v)."}, clipboardTool)
 		addTool(s, deny, &mcp.Tool{Name: "notify", Annotations: rw("Notify"),
-			Description: "Mostra una notifica all'utente davanti al PC (es. 'Non spegnere, sto aggiornando i driver')."}, notifyTool)
+			Description: "Shows a notification to the user in front of the PC (e.g. 'Do not turn off, I am updating the drivers')."}, notifyTool)
 	}
 
 	return s
@@ -105,24 +105,24 @@ $os = Get-CimInstance Win32_OperatingSystem
 $cs = Get-CimInstance Win32_ComputerSystem
 $up = (Get-Date) - $os.LastBootUpTime
 "Host: $env:COMPUTERNAME"
-"Produttore/Modello: $($cs.Manufacturer) $($cs.Model)"
+"Manufacturer/Model: $($cs.Manufacturer) $($cs.Model)"
 "OS: $($os.Caption) — $($os.OSArchitecture), build $($os.BuildNumber)"
 "Boot: $($os.LastBootUpTime)"
-"Uptime: {0:dd} giorni {0:hh}:{0:mm}:{0:ss}" -f $up
+"Uptime: {0:dd} days {0:hh}:{0:mm}:{0:ss}" -f $up
 foreach ($c in (Get-CimInstance Win32_Processor)) {
-  "CPU: $($c.Name.Trim()) — carico attuale $($c.LoadPercentage)%"
+  "CPU: $($c.Name.Trim()) — current load $($c.LoadPercentage)%"
 }
-"RAM: totale $([math]::Round($os.TotalVisibleMemorySize/1MB,1)) GB — libera $([math]::Round($os.FreePhysicalMemory/1MB,1)) GB"
-"Sessione utente: $env:USERNAME da $env:COMPUTERNAME"
+"RAM: total $([math]::Round($os.TotalVisibleMemorySize/1MB,1)) GB — free $([math]::Round($os.FreePhysicalMemory/1MB,1)) GB"
+"User session: $env:USERNAME from $env:COMPUTERNAME"
 "PowerShell: $($PSVersionTable.PSVersion)"
 `
 	out, err := runPS(script, 60*time.Second)
 	if err != nil {
 		return nil, nil, err
 	}
-	priv := "remotino-agent: utente standard (SMART, firewall e finestre elevate non disponibili; usare request_elevation se servono)"
+	priv := "remotino-agent: standard user (SMART, firewall and elevated windows not available; use request_elevation if needed)"
 	if isAdmin() {
-		priv = "remotino-agent: amministratore"
+		priv = "remotino-agent: administrator"
 	}
 	return textResult(out + priv + "\n"), nil, nil
 }
@@ -139,31 +139,31 @@ $ErrorActionPreference = 'Continue'
 
 function Section($name) { "" ; "=== $name ===" }
 
-Section 'DISCHI (Get-Disk)'
+Section 'DISKS (Get-Disk)'
 try {
   Get-Disk | Select-Object Number, FriendlyName, PartitionStyle, HealthStatus, OperationalStatus, BusType, @{n='SizeGB';e={[math]::Round($_.Size/1GB,1)}} | Format-Table -AutoSize | Out-String -Width 220
-} catch { "errore: $_" }
+} catch { "error: $_" }
 
-Section 'DISCHI FISICI + SMART (reliability counter)'
+Section 'PHYSICAL DISKS + SMART (reliability counter)'
 try {
   Get-PhysicalDisk | ForEach-Object {
     $d = $_
     "--- Disk $($d.DeviceId): $($d.FriendlyName) [$($d.MediaType)] — Health=$($d.HealthStatus), Operational=$($d.OperationalStatus)"
     try {
       $r = $d | Get-StorageReliabilityCounter -ErrorAction Stop
-      "  Temperatura: $($r.Temperature) C | Usura (Wear): $($r.Wear) | Ore accensione: $($r.PowerOnHours) | Cicli start/stop: $($r.StartStopCycleCount)"
-      "  Errori lettura  total/corrected/uncorrected: $($r.ReadErrorsTotal)/$($r.ReadErrorsCorrected)/$($r.ReadErrorsUncorrected)"
-      "  Errori scrittura total/corrected/uncorrected: $($r.WriteErrorsTotal)/$($r.WriteErrorsCorrected)/$($r.WriteErrorsUncorrected)"
-    } catch { "  (reliability counter non disponibile: $($_.Exception.Message))" }
+      "  Temperature: $($r.Temperature) C | Wear: $($r.Wear) | Power-on hours: $($r.PowerOnHours) | Start/stop cycles: $($r.StartStopCycleCount)"
+      "  Read errors  total/corrected/uncorrected: $($r.ReadErrorsTotal)/$($r.ReadErrorsCorrected)/$($r.ReadErrorsUncorrected)"
+      "  Write errors total/corrected/uncorrected: $($r.WriteErrorsTotal)/$($r.WriteErrorsCorrected)/$($r.WriteErrorsUncorrected)"
+    } catch { "  (reliability counter unavailable: $($_.Exception.Message))" }
   }
-} catch { "errore: $_" }
+} catch { "error: $_" }
 
-Section 'VOLUMI'
+Section 'VOLUMES'
 try {
   Get-Volume | Where-Object { $_.DriveLetter } | Select-Object DriveLetter, FileSystemLabel, FileSystem, HealthStatus, @{n='SizeGB';e={[math]::Round($_.Size/1GB,1)}}, @{n='FreeGB';e={[math]::Round($_.SizeRemaining/1GB,1)}} | Format-Table -AutoSize | Out-String -Width 220
-} catch { "errore: $_" }
+} catch { "error: $_" }
 
-Section 'ERRORI/WARNING SYSTEM LOG (7 giorni, provider disco/NSTOR/controller, righe deduplicate)'
+Section 'SYSTEM LOG ERRORS/WARNINGS (7 days, disk/NSTOR/controller providers, deduplicated rows)'
 try {
   $evts = Get-WinEvent -FilterHashtable @{LogName='System'; Level=1,2,3; StartTime=(Get-Date).AddDays(-7)} -ErrorAction Stop |
     Where-Object { $_.ProviderName -match 'disk|ntfs|storahci|iaStor|stornvme|volmgr|partmgr|uas|storport' }
@@ -174,15 +174,15 @@ try {
       "[$($e.TimeCreated)] $($e.ProviderName) (id $($e.Id), $($e.LevelDisplayName)): $m"
     }
     $righe | Select-Object -Unique -First 20
-  } else { "nessun evento pertinente negli ultimi 7 giorni" }
-} catch { "nessun evento o errore nella query: $_" }
+  } else { "no relevant events in the last 7 days" }
+} catch { "no events or query error: $_" }
 `
 	out, err := runPS(script, 180*time.Second)
 	if err != nil {
 		return nil, nil, err
 	}
 	if !isAdmin() {
-		out = "NOTA: remotino-agent non è amministratore, quindi SMART/reliability counter possono mancare: usare request_elevation se servono.\n" + out
+		out = "NOTE: remotino-agent is not running as administrator, so SMART/reliability counters may be missing: use request_elevation if needed.\n" + out
 	}
 	return textResult(truncate(out, maxReportBytes)), nil, nil
 }
@@ -192,13 +192,13 @@ try {
 // ---------------------------------------------------------------------------
 
 type shellExecIn struct {
-	Command        string `json:"command" jsonschema:"comando PowerShell da eseguire sul PC assistito"`
-	TimeoutSeconds int    `json:"timeout_seconds,omitempty" jsonschema:"timeout massimo in secondi (default 60, max 600)"`
+	Command        string `json:"command" jsonschema:"PowerShell command to run on the assisted PC"`
+	TimeoutSeconds int    `json:"timeout_seconds,omitempty" jsonschema:"maximum timeout in seconds (default 60, max 600)"`
 }
 
 func shellExec(ctx context.Context, _ *mcp.CallToolRequest, in shellExecIn) (*mcp.CallToolResult, any, error) {
 	if strings.TrimSpace(in.Command) == "" {
-		return nil, nil, fmt.Errorf("command è obbligatorio")
+		return nil, nil, fmt.Errorf("command is required")
 	}
 	timeout := defaultTimeout
 	if in.TimeoutSeconds > 0 {
@@ -213,7 +213,7 @@ func shellExec(ctx context.Context, _ *mcp.CallToolRequest, in shellExecIn) (*mc
 
 	var b strings.Builder
 	if err != nil {
-		fmt.Fprintf(&b, "ERRORE: %v\n", err)
+		fmt.Fprintf(&b, "ERROR: %v\n", err)
 	}
 	if stdout != "" {
 		b.WriteString("--- stdout ---\n")
@@ -226,7 +226,7 @@ func shellExec(ctx context.Context, _ *mcp.CallToolRequest, in shellExecIn) (*mc
 		b.WriteString("\n")
 	}
 	if stdout == "" && stderr == "" && err == nil {
-		b.WriteString("(nessun output)\n")
+		b.WriteString("(no output)\n")
 	}
 	return textResult(b.String()), nil, nil
 }
@@ -236,8 +236,8 @@ func shellExec(ctx context.Context, _ *mcp.CallToolRequest, in shellExecIn) (*mc
 // ---------------------------------------------------------------------------
 
 type readFileIn struct {
-	Path     string `json:"path" jsonschema:"percorso assoluto del file da leggere"`
-	MaxBytes int    `json:"max_bytes,omitempty" jsonschema:"numero massimo di byte da leggere (default 512 KB, max 8 MB)"`
+	Path     string `json:"path" jsonschema:"absolute path of the file to read"`
+	MaxBytes int    `json:"max_bytes,omitempty" jsonschema:"maximum number of bytes to read (default 512 KB, max 8 MB)"`
 }
 
 func readFile(_ context.Context, _ *mcp.CallToolRequest, in readFileIn) (*mcp.CallToolResult, any, error) {
@@ -255,8 +255,8 @@ func readFile(_ context.Context, _ *mcp.CallToolRequest, in readFileIn) (*mcp.Ca
 	}
 	defer f.Close()
 
-	// Una singola f.Read può restituire meno byte di quelli disponibili:
-	// leggiamo fino a maxBytes+1 per sapere se il file va troncato.
+	// A single f.Read may return fewer bytes than available:
+	// read up to maxBytes+1 to know whether the file gets truncated.
 	buf := make([]byte, maxBytes+1)
 	n, err := io.ReadFull(f, buf)
 	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
@@ -271,19 +271,19 @@ func readFile(_ context.Context, _ *mcp.CallToolRequest, in readFileIn) (*mcp.Ca
 
 	text := decodeText(buf)
 	if strings.ContainsRune(text, 0) {
-		return textResult(fmt.Sprintf("Il file %s sembra binario (contiene byte NUL). Contenuto non mostrato.\nDimensione(letta): %d byte", abs, n)), nil, nil
+		return textResult(fmt.Sprintf("File %s looks binary (contains NUL bytes). Content not shown.\nSize(read): %d bytes", abs, n)), nil, nil
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "File: %s (%d byte letti", abs, n)
+	fmt.Fprintf(&b, "File: %s (%d bytes read", abs, n)
 	if truncated {
-		b.WriteString(", TRONCATO")
+		b.WriteString(", TRUNCATED")
 	}
 	b.WriteString(")\n\n")
 	b.WriteString(text)
 	return textResult(b.String()), nil, nil
 }
 
-// decodeText gestisce BOM UTF-8/UTF-16 e converte in stringa UTF-8.
+// decodeText handles UTF-8/UTF-16 BOM and converts to a UTF-8 string.
 func decodeText(b []byte) string {
 	if len(b) >= 2 {
 		switch {
@@ -313,8 +313,8 @@ func toUTF16(b []byte) []uint16 {
 // ---------------------------------------------------------------------------
 
 type listDirIn struct {
-	Path       string `json:"path" jsonschema:"percorso assoluto della directory"`
-	MaxEntries int    `json:"max_entries,omitempty" jsonschema:"numero massimo di voci (default 500, max 5000)"`
+	Path       string `json:"path" jsonschema:"absolute path of the directory"`
+	MaxEntries int    `json:"max_entries,omitempty" jsonschema:"maximum number of entries (default 500, max 5000)"`
 }
 
 func listDir(_ context.Context, _ *mcp.CallToolRequest, in listDirIn) (*mcp.CallToolResult, any, error) {
@@ -333,16 +333,16 @@ func listDir(_ context.Context, _ *mcp.CallToolRequest, in listDirIn) (*mcp.Call
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "Directory: %s (%d voci, mostrate max %d)\n\n", abs, len(entries), maxEntries)
+	fmt.Fprintf(&b, "Directory: %s (%d entries, showing max %d)\n\n", abs, len(entries), maxEntries)
 	shown := 0
 	for _, e := range entries {
 		if shown >= maxEntries {
-			fmt.Fprintf(&b, "... e altre %d voci\n", len(entries)-shown)
+			fmt.Fprintf(&b, "... and %d more entries\n", len(entries)-shown)
 			break
 		}
 		info, err := e.Info()
 		if err != nil {
-			fmt.Fprintf(&b, "%s (info non disponibile)\n", e.Name())
+			fmt.Fprintf(&b, "%s (info unavailable)\n", e.Name())
 			shown++
 			continue
 		}
@@ -361,8 +361,8 @@ func listDir(_ context.Context, _ *mcp.CallToolRequest, in listDirIn) (*mcp.Call
 // ---------------------------------------------------------------------------
 
 type writeFileIn struct {
-	Path    string `json:"path" jsonschema:"percorso assoluto del file da scrivere"`
-	Content string `json:"content" jsonschema:"contenuto testuale del file"`
+	Path    string `json:"path" jsonschema:"absolute path of the file to write"`
+	Content string `json:"content" jsonschema:"textual content of the file"`
 }
 
 func writeFile(_ context.Context, _ *mcp.CallToolRequest, in writeFileIn) (*mcp.CallToolResult, any, error) {
@@ -370,18 +370,18 @@ func writeFile(_ context.Context, _ *mcp.CallToolRequest, in writeFileIn) (*mcp.
 	if err != nil {
 		return nil, nil, err
 	}
-	audit("write_file", fmt.Sprintf("%s (%d byte)", abs, len(in.Content)))
+	audit("write_file", fmt.Sprintf("%s (%d bytes)", abs, len(in.Content)))
 	if err := os.WriteFile(abs, []byte(in.Content), 0o644); err != nil {
 		return nil, nil, err
 	}
-	return textResult(fmt.Sprintf("Scritti %d byte in %s", len(in.Content), abs)), nil, nil
+	return textResult(fmt.Sprintf("Wrote %d bytes to %s", len(in.Content), abs)), nil, nil
 }
 
 // ---------------------------------------------------------------------------
-// Helper: esecuzione PowerShell
+// Helper: PowerShell execution
 // ---------------------------------------------------------------------------
 
-// runPS esegue uno script PowerShell e restituisce stdout (troncato).
+// runPS runs a PowerShell script and returns stdout (truncated).
 func runPS(script string, timeout time.Duration) (string, error) {
 	stdout, stderr, err := runPSFull(script, timeout)
 	if err != nil {
@@ -393,9 +393,9 @@ func runPS(script string, timeout time.Duration) (string, error) {
 	return stdout, nil
 }
 
-// runPSFull esegue uno script e restituisce stdout e stderr separatamente.
+// runPSFull runs a script and returns stdout and stderr separately.
 func runPSFull(script string, timeout time.Duration) (string, string, error) {
-	// Forziamo UTF-8 in output ed eliminiamo il rumore dei progress stream.
+	// Force UTF-8 in output and remove progress stream noise.
 	wrapped := "$ProgressPreference='SilentlyContinue'; [Console]::OutputEncoding=[System.Text.Encoding]::UTF8; " + script
 	enc := base64.StdEncoding.EncodeToString(utf16Bytes(wrapped))
 
@@ -406,9 +406,9 @@ func runPSFull(script string, timeout time.Duration) (string, string, error) {
 		"-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
 		"-EncodedCommand", enc,
 	)
-	// Nessuna finestra (console) che lampeggia.
+	// No flashing console window.
 	hideWindow(cmd)
-	// Se un processo figlio tiene aperti i pipe dopo il timeout, non restiamo appesi.
+	// If a child process keeps the pipes open after the timeout, don't hang.
 	cmd.WaitDelay = 5 * time.Second
 
 	var stdout, stderr bytes.Buffer
@@ -417,7 +417,7 @@ func runPSFull(script string, timeout time.Duration) (string, string, error) {
 
 	err := cmd.Run()
 	if ctx.Err() == context.DeadlineExceeded {
-		return stdout.String(), stderr.String(), fmt.Errorf("timeout dopo %s (processo terminato)", timeout)
+		return stdout.String(), stderr.String(), fmt.Errorf("timeout after %s (process killed)", timeout)
 	}
 	return stdout.String(), stderr.String(), err
 }
@@ -432,7 +432,7 @@ func utf16Bytes(s string) []byte {
 	return b
 }
 
-// truncate taglia s a max byte senza spezzare un carattere UTF-8.
+// truncate cuts s to max bytes without breaking a UTF-8 character.
 func truncate(s string, max int) string {
 	if len(s) <= max {
 		return s
@@ -441,7 +441,7 @@ func truncate(s string, max int) string {
 	for cut > 0 && !utf8.RuneStart(s[cut]) {
 		cut--
 	}
-	return s[:cut] + fmt.Sprintf("\n... [troncato: %d byte omessi]", len(s)-cut)
+	return s[:cut] + fmt.Sprintf("\n... [truncated: %d bytes omitted]", len(s)-cut)
 }
 
 func textResult(s string) *mcp.CallToolResult {
@@ -450,7 +450,7 @@ func textResult(s string) *mcp.CallToolResult {
 
 func ptr[T any](v T) *T { return &v }
 
-// audit registra ogni azione sul PC assistito in un file di log in TEMP.
+// audit logs every action on the assisted PC to a log file in TEMP.
 func audit(tool, detail string) {
 	f, err := os.OpenFile(auditPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 	if err != nil {

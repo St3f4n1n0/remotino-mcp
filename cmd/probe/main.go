@@ -1,9 +1,9 @@
 // Copyright (c) 2026 St3f4n1n0
 // SPDX-License-Identifier: MIT
 
-// probe — client MCP di test per remotino-agent.
+// probe — test MCP client for remotino-agent.
 //
-// Uso:
+// Usage:
 //
 //	go run ./probe -url http://127.0.0.1:PORT/mcp -token TOKEN [-tool system_info] [-args '{"path":"C:/"}']
 package main
@@ -29,15 +29,15 @@ func (a authRT) RoundTrip(r *http.Request) (*http.Response, error) {
 
 func main() {
 	var (
-		urlFlag  = flag.String("url", "", "URL del server remotino-agent (es. http://10.0.0.5:34567/mcp)")
-		token    = flag.String("token", "", "token di autenticazione")
-		toolName = flag.String("tool", "", "nome del tool da invocare (se vuoto: solo tools/list)")
-		argsJSON = flag.String("args", "{}", "argomenti del tool in JSON")
+		urlFlag  = flag.String("url", "", "URL of the remotino-agent server (e.g. http://10.0.0.5:34567/mcp)")
+		token    = flag.String("token", "", "authentication token")
+		toolName = flag.String("tool", "", "name of the tool to invoke (if empty: tools/list only)")
+		argsJSON = flag.String("args", "{}", "tool arguments in JSON")
 	)
 	flag.Parse()
 
 	if *urlFlag == "" || *token == "" {
-		fmt.Fprintln(os.Stderr, "uso: probe -url URL -token TOKEN [-tool NOME] [-args JSON]")
+		fmt.Fprintln(os.Stderr, "usage: probe -url URL -token TOKEN [-tool NAME] [-args JSON]")
 		os.Exit(2)
 	}
 
@@ -66,7 +66,7 @@ func main() {
 		fmt.Fprintf(os.Stderr, "list tools: %v\n", err)
 		os.Exit(1)
 	}
-	fmt.Println("Tool disponibili:")
+	fmt.Println("Available tools:")
 	for _, t := range tools.Tools {
 		fmt.Printf("  - %s: %s\n", t.Name, t.Description)
 	}
@@ -77,7 +77,7 @@ func main() {
 
 	var args map[string]any
 	if err := json.Unmarshal([]byte(*argsJSON), &args); err != nil {
-		fmt.Fprintf(os.Stderr, "args non validi: %v\n", err)
+		fmt.Fprintf(os.Stderr, "invalid args: %v\n", err)
 		os.Exit(2)
 	}
 

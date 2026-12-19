@@ -67,6 +67,7 @@ Gli esempi di configurazione manuale per Claude Desktop e OpenCode sono nel
 
 | Opzione | Significato |
 |---|---|
+| `-mode` | `lan` (default): solo LAN, nessun download. `remoto`: scarica cloudflared in %TEMP% all'avvio ed espone un URL pubblico temporaneo (tunnel Cloudflare, senza account né dominio); rimosso all'uscita. |
 | `-token` / `REMOTINO_TOKEN` | Token di laboratorio fisso (almeno 16 caratteri) al posto di quello monouso. Con `labtoken.txt` accanto al launcher basta dire "collegati al PC". |
 | `-elevate` | All'avvio chiede i privilegi di amministratore; se rifiutati parte con funzioni ridotte. |
 | `-fw` | Se elevato, crea regole firewall temporanee (solo reti private e di dominio) e le rimuove all'uscita. |
@@ -82,9 +83,10 @@ Leggi [SECURITY.md](SECURITY.md). In sintesi:
 
 - Chi ha il token controlla il PC con i privilegi dell'agent. Il token è
   casuale a 128 bit e, di default, vale per una sola sessione.
-- Il traffico è **HTTP in chiaro sulla LAN**: va usato su reti fidate. Per
-  raggiungere PC via internet usa una rete privata sovrapposta (Tailscale,
-  WireGuard), mai un port forwarding.
+- Il traffico è **HTTP in chiaro sulla LAN**: va usato su reti fidate. Per PC
+  fuori dalla LAN usa `-mode remoto` (tunnel Cloudflare temporaneo, HTTPS
+  end-to-end) o una rete privata sovrapposta (Tailscale, WireGuard), mai un
+  port forwarding.
 - Le richieste dai browser vengono rifiutate, il che blocca DNS rebinding e
   CSRF. Dopo 10 token sbagliati l'IP viene bloccato per un minuto, e i
   tentativi compaiono in console.

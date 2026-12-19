@@ -43,20 +43,21 @@ func netsh(args ...string) error {
 	return nil
 }
 
-// openFirewall crea regole temporanee (rete privata/dominio) e le registra per
-// la rimozione all'uscita. Senza privilegi non fa nulla: Windows mostrerà il
-// suo avviso al primo ascolto.
+// openFirewall creates temporary rules (private/domain networks) and registers
+// them for removal on exit. Without privileges it does nothing: Windows will
+// show its prompt on first listen.
 func openFirewall(port int, discovery, admin bool) string {
 	if !admin {
-		return "non modificato (serve amministratore; consentire l'avviso di Windows se compare)"
+		return tr("non modificato (serve amministratore; consentire l'avviso di Windows se compare)",
+			"unchanged (admin needed; allow the Windows prompt if it appears)")
 	}
 	tcpRule := fmt.Sprintf("remotino-agent-tcp-%d", port)
 	if err := netsh("add", "rule", "name="+tcpRule, "dir=in", "action=allow",
 		"protocol=TCP", fmt.Sprintf("localport=%d", port), "profile=private,domain"); err != nil {
-		return fmt.Sprintf("errore apertura TCP %d: %v", port, err)
+		return fmt.Sprintf(tr("errore apertura TCP %d: %v", "error opening TCP %d: %v"), port, err)
 	}
 	onExit(func() { _ = netsh("delete", "rule", "name="+tcpRule) })
-	status := fmt.Sprintf("aperta TCP %d", port)
+	status := fmt.Sprintf(tr("aperta TCP %d", "opened TCP %d"), port)
 
 	if discovery {
 		udpRule := fmt.Sprintf("remotino-agent-udp-%d", discoveryPort)
@@ -66,20 +67,20 @@ func openFirewall(port int, discovery, admin bool) string {
 			status += fmt.Sprintf(" + UDP %d", discoveryPort)
 		}
 	}
-	return status + " (reti private/dominio), regole rimosse all'uscita"
+	return status + tr(" (reti private/dominio), regole rimosse all'uscita", " (private/domain networks), rules removed on exit")
 }
 
-var errElevationDeclined = errors.New("privilegi di amministratore rifiutati dall'utente")
+var errElevationDeclined = errors.New("administrator privileges declined by the user")
 
-// relaunchElevated riavvia remotino-agent come amministratore (finestra UAC sul PC
-// assistito). Ritorna quando l'utente ha risposto.
+// relaunchElevated restarts remotino-agent as administrator (UAC prompt on the
+// assisted PC). Returns when the user has answered.
 func relaunchElevated(args []string) error {
 	exe, err := os.Executable()
 	if err != nil {
 		return err
 	}
-	// Le unità di rete mappate (Z:) non esistono per il processo elevato:
-	// si usa il percorso UNC equivalente (\\server\share\...).
+	// Mapped network drives (Z:) don't exist for the elevated process:
+	// use the equivalent UNC path (\\server\share\...).
 	exe = toUNC(exe)
 	quoted := make([]string, len(args))
 	for i, a := range args {
@@ -101,7 +102,7 @@ var (
 	procWNetGetUniversalNameW = mpr.NewProc("WNetGetUniversalNameW")
 )
 
-// toUNC converte un percorso su unità di rete mappata nel percorso UNC.
+// toUNC converts a path on a mapped network drive to the UNC path.
 func toUNC(path string) string {
 	if len(path) < 3 || path[1] != ':' {
 		return path

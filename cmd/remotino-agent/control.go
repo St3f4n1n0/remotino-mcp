@@ -12,8 +12,8 @@ import (
 	mcp "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// inputMu serializza le azioni su mouse, tastiera e finestre: due client
-// collegati insieme non devono mescolare click e tasti.
+// inputMu serializes actions on mouse, keyboard and windows: two clients
+// connected together must not interleave clicks and keys.
 var inputMu sync.Mutex
 
 func serialized[In any](h mcp.ToolHandlerFor[In, any]) mcp.ToolHandlerFor[In, any] {
@@ -24,12 +24,12 @@ func serialized[In any](h mcp.ToolHandlerFor[In, any]) mcp.ToolHandlerFor[In, an
 	}
 }
 
-// Politica di controllo del desktop (-control):
+// Desktop control policy (-control):
 //
-//	shared (default): se l'utente ha usato mouse/tastiera negli ultimi
-//	                  userGrace secondi, le azioni di Claude vengono rifiutate
-//	                  finché non smette (o force=true, con il suo consenso).
-//	full:             Claude agisce sempre.
+//	shared (default): if the user used mouse/keyboard within the last
+//	                  userGrace seconds, the AI's actions are rejected
+//	                  until they stop (or force=true, with their consent).
+//	full:             the AI always acts.
 var controlPolicy = "shared"
 
 const userGrace = 10 * time.Second
@@ -53,7 +53,7 @@ func checkUserIdle(force bool) error {
 		return nil
 	}
 	if ago, ok := userRecentInput(); ok && ago < userGrace {
-		return fmt.Errorf("l'utente sta usando il PC (input %ds fa): attendi qualche secondo o chiedi all'operatore; usa force=true solo con il suo consenso", int(ago.Seconds()))
+		return fmt.Errorf("the user is using the PC (input %ds ago): wait a few seconds or ask the operator; use force=true only with their consent", int(ago.Seconds()))
 	}
 	return nil
 }

@@ -86,8 +86,8 @@ func isCloaked(h uintptr) bool {
 	return r == 0 && v != 0
 }
 
-// windows.NewCallback alloca slot non riutilizzabili (limite ~2000 per
-// processo): il callback è creato una sola volta e lo stato è globale.
+// windows.NewCallback allocates non-reusable slots (limit ~2000 per
+// process): the callback is created once and the state is global.
 var (
 	enumMu  sync.Mutex
 	enumFG  uintptr
@@ -111,7 +111,7 @@ func enumProc(h uintptr, _ uintptr) uintptr {
 			return 1
 		}
 		if owner, _, _ := procGetWindow.Call(h, gwOwner); owner != 0 {
-			return 1 // finestre di proprietà (tooltip, ecc.)
+			return 1 // owned windows (tooltips, etc.)
 		}
 		title := windowTitle(h)
 		if title == "" || isCloaked(h) {
@@ -134,7 +134,7 @@ func enumProc(h uintptr, _ uintptr) uintptr {
 
 func validWindow(h uint64) error {
 	if r, _, _ := procIsWindow.Call(uintptr(h)); r == 0 {
-		return fmt.Errorf("finestra %d non più esistente", h)
+		return fmt.Errorf("window %d no longer exists", h)
 	}
 	return nil
 }

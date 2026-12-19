@@ -41,16 +41,16 @@ func idleTime() (time.Duration, bool) {
 		return 0, false
 	}
 	now, _, _ := procGetTickCount.Call()
-	return time.Duration(uint32(now)-info.Time) * time.Millisecond, true // uint32: gestisce il giro del contatore
+	return time.Duration(uint32(now)-info.Time) * time.Millisecond, true // uint32: handles counter wrap-around
 }
 
-// startKeepAwake impedisce sospensione, spegnimento schermo e blocco per
-// inattività finché il processo è vivo. Non modifica alcuna impostazione:
-// lo stato si annulla da solo all'uscita di remotino-agent.
+// startKeepAwake prevents sleep, screen off and idle lock while the process is
+// alive. It doesn't change any setting: the state cancels itself when
+// remotino-agent exits.
 func startKeepAwake() string {
 	ok := make(chan bool, 1)
 	go func() {
-		// Lo stato ES_CONTINUOUS vale per il thread che lo imposta: lo teniamo vivo.
+		// The ES_CONTINUOUS state applies to the thread that sets it: keep it alive.
 		runtime.LockOSThread()
 		r, _, _ := procSetThreadExecutionState.Call(uintptr(esContinuous | esSystemRequired | esDisplayRequired))
 		ok <- r != 0
@@ -58,8 +58,8 @@ func startKeepAwake() string {
 	}()
 	continuous := <-ok
 
-	// SetThreadExecutionState non ferma salvaschermo e blocco per inattività:
-	// se nessuno tocca il PC, un movimento del mouse di 0 pixel azzera il timer.
+	// SetThreadExecutionState doesn't stop screensaver and idle lock:
+	// if nobody touches the PC, a 0-pixel mouse move resets the timer.
 	go func() {
 		for {
 			time.Sleep(awakeCheckEvery)
@@ -71,7 +71,8 @@ func startKeepAwake() string {
 	}()
 
 	if continuous {
-		return "attivo (niente sospensione, schermo acceso, niente blocco per inattivita')"
+		return tr("attivo (niente sospensione, schermo acceso, niente blocco per inattivita')",
+			"enabled (no sleep, screen on, no idle lock)")
 	}
 	return "parziale (SetThreadExecutionState non riuscito; attivo solo l'azzeramento del timer di inattivita')"
 }

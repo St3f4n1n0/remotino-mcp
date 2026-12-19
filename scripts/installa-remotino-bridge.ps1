@@ -1,16 +1,16 @@
 <#
-  Installa remotino-bridge sulla workstation del laboratorio e lo registra in
-  Claude Desktop come server MCP locale.
+  Installs remotino-bridge on the lab workstation and registers it in
+  Claude Desktop as a local MCP server.
 
-  Uso (PowerShell normale, non serve amministratore):
+  Usage (normal PowerShell, no admin needed):
     powershell -ExecutionPolicy Bypass -File .\installa-remotino-bridge.ps1
-    powershell -ExecutionPolicy Bypass -File .\installa-remotino-bridge.ps1 -Token "TOKEN-DI-LABORATORIO"
+    powershell -ExecutionPolicy Bypass -File .\installa-remotino-bridge.ps1 -Token "LAB-TOKEN"
 
-  Cosa fa:
-    1. copia remotino-bridge.exe in %LOCALAPPDATA%\remotino-bridge (non dipende da unita' di rete)
-    2. aggiunge/aggiorna la voce "remotino-bridge" in claude_desktop_config.json,
-       conservando gli altri server MCP (backup del file accanto all'originale)
-    3. apre il firewall della workstation per le risposte UDP della ricerca (facoltativo, serve admin)
+  What it does:
+    1. copies remotino-bridge.exe to %LOCALAPPDATA%\remotino-bridge (not dependent on a network drive)
+    2. adds/updates the "remotino-bridge" entry in claude_desktop_config.json,
+       keeping the other MCP servers (backup of the file next to the original)
+    3. opens the workstation firewall for the UDP discovery replies (optional, needs admin)
 #>
 param(
   [string]$Token = "",
@@ -19,7 +19,7 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $src = Join-Path $PSScriptRoot 'remotino-bridge.exe'
-if (-not (Test-Path $src)) { throw "remotino-bridge.exe non trovato accanto allo script ($PSScriptRoot)" }
+if (-not (Test-Path $src)) { throw "remotino-bridge.exe not found next to the script ($PSScriptRoot)" }
 
 $dstDir = Join-Path $env:LOCALAPPDATA 'remotino-bridge'
 New-Item -ItemType Directory -Force -Path $dstDir | Out-Null
@@ -27,21 +27,21 @@ $dst = Join-Path $dstDir 'remotino-bridge.exe'
 try {
   Copy-Item -Force $src $dst
 } catch {
-  throw "Impossibile sovrascrivere $dst (probabilmente Claude Desktop lo sta usando): chiudi Claude Desktop e riprova."
+  throw "Cannot overwrite $dst (probably Claude Desktop is using it): close Claude Desktop and retry."
 }
 Unblock-File -Path $dst -ErrorAction SilentlyContinue
-Write-Host "remotino-bridge copiato in $dst"
+Write-Host "remotino-bridge copied to $dst"
 
-# Percorsi possibili del file di config (installer classico e versione Microsoft Store).
+# Possible config file locations (classic installer and Microsoft Store version).
 $candidates = @(Join-Path $env:APPDATA 'Claude\claude_desktop_config.json')
 Get-ChildItem (Join-Path $env:LOCALAPPDATA 'Packages') -Directory -Filter 'Claude_*' -ErrorAction SilentlyContinue | ForEach-Object {
   $candidates += Join-Path $_.FullName 'LocalCache\Roaming\Claude\claude_desktop_config.json'
 }
-# Versioni recenti: %LOCALAPPDATA%\Claude-Data\claude_<id>\claude_desktop_config.json
+# Recent versions: %LOCALAPPDATA%\Claude-Data\claude_<id>\claude_desktop_config.json
 Get-ChildItem (Join-Path $env:LOCALAPPDATA 'Claude-Data') -Directory -Filter 'claude_*' -ErrorAction SilentlyContinue | ForEach-Object {
   $candidates += Join-Path $_.FullName 'claude_desktop_config.json'
 }
-# Preferisce i file di config gia' esistenti; altrimenti le cartelle esistenti.
+# Prefers existing config files; otherwise existing folders.
 $targets = @($candidates | Where-Object { Test-Path $_ })
 if ($targets.Count -eq 0) { $targets = @($candidates | Where-Object { Test-Path (Split-Path $_ -Parent) }) }
 if ($targets.Count -eq 0) { $targets = @($candidates[0]) }
@@ -68,11 +68,11 @@ foreach ($cfgPath in $targets) {
     args    = @()
     env     = [pscustomobject]$envVars
   }
-  # Rimuove la voce della versione di sviluppo (prima del rilascio 1.0).
+  # Removes the dev-version entry (before the 1.0 release).
   $legacy = 'lab' + 'bridge'
   if ($legacy -ne 'remotino-bridge' -and ($cfg.mcpServers.PSObject.Properties.Name -contains $legacy)) {
     $cfg.mcpServers.PSObject.Properties.Remove($legacy)
-    Write-Host "Rimossa la vecchia voce '$legacy'."
+    Write-Host "Removed old '$legacy' entry."
   }
   $key = 'remotino-bridge'
   if ($cfg.mcpServers.PSObject.Properties.Name -contains $key) {
@@ -83,18 +83,18 @@ foreach ($cfgPath in $targets) {
 
   $json = $cfg | ConvertTo-Json -Depth 20
   [System.IO.File]::WriteAllText($cfgPath, $json, (New-Object System.Text.UTF8Encoding($false)))
-  Write-Host "Config aggiornata: $cfgPath"
+  Write-Host "Config updated: $cfgPath"
 }
 
-# Firewall: le risposte alla ricerca UDP di norma passano gia' (risposta a broadcast),
-# ma su alcune reti serve una regola esplicita. Solo se lo script gira come admin.
+# Firewall: UDP discovery replies usually pass already (reply to broadcast),
+# but on some networks an explicit rule is needed. Only if the script runs as admin.
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if ($isAdmin) {
   netsh advfirewall firewall delete rule name="remotino-bridge" | Out-Null
   netsh advfirewall firewall add rule name="remotino-bridge" dir=in action=allow program="$dst" profile=private,domain | Out-Null
-  Write-Host "Regola firewall 'remotino-bridge' creata (reti private/dominio)."
+  Write-Host "Firewall rule 'remotino-bridge' created (private/domain networks)."
 }
 
 Write-Host ""
-Write-Host "Fatto. Chiudi completamente Claude Desktop (anche dall'area di notifica) e riaprilo."
-Write-Host "Test rapido della ricerca in LAN:  & '$dst' -discover"
+Write-Host "Done. Fully quit Claude Desktop (also from the notification area) and reopen it."
+Write-Host "Quick test of the LAN discovery:  & '$dst' -discover"

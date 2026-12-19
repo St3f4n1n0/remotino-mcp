@@ -3,10 +3,9 @@
 
 package main
 
-// Snapshot dell'interfaccia tramite UI Automation (UIAutomationClient .NET,
-// presente in ogni Windows): elenco degli elementi visibili con un ID numerico,
-// così Claude può agire su "l'elemento 12" invece che su coordinate.
-// Viene eseguito da Windows PowerShell 5.1 nella sessione dell'utente.
+// UI Automation snapshot (UIAutomationClient .NET, present on every Windows):
+// list of visible elements with a numeric ID, so the AI can act on "element 12"
+// instead of coordinates. Runs under Windows PowerShell 5.1 in the user's session.
 
 import (
 	"context"
@@ -27,15 +26,15 @@ import (
 	"golang.org/x/image/math/fixed"
 )
 
-// psParams antepone allo script la variabile $p con i parametri, passati in
-// base64 per evitare qualsiasi problema di quoting o iniezione.
+// psParams prepends the $p variable with the parameters to the script, passed in
+// base64 to avoid any quoting or injection issue.
 func psParams(params any, script string) string {
 	b, _ := json.Marshal(params)
 	enc := base64.StdEncoding.EncodeToString(b)
 	return fmt.Sprintf("$p = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('%s')) | ConvertFrom-Json\n", enc) + script
 }
 
-// Intestazione comune: assembly UIA, finestra in primo piano, DPI fisici.
+// Common header: UIA assemblies, foreground window, physical DPI.
 const psUIAHeader = `
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
@@ -52,10 +51,10 @@ function Find-Root($title) {
   if ($title) {
     $kids = $AE::RootElement.FindAll($TS::Children, [System.Windows.Automation.Condition]::TrueCondition)
     foreach ($k in $kids) { if ($k.Current.Name -like ('*' + $title + '*')) { return $k } }
-    throw "finestra non trovata: $title"
+    throw "window not found: $title"
   }
   $h = [LA.W]::GetForegroundWindow()
-  if ($h -eq [IntPtr]::Zero) { throw 'nessuna finestra in primo piano (schermo bloccato?)' }
+  if ($h -eq [IntPtr]::Zero) { throw 'no foreground window (screen locked?)' }
   return $AE::FromHandle($h)
 }
 $visibleCond = New-Object System.Windows.Automation.AndCondition(
@@ -163,20 +162,20 @@ var interactiveTypes = map[string]bool{
 }
 
 type snapshotIn struct {
-	Window      string `json:"window,omitempty" jsonschema:"parte del titolo della finestra da analizzare (default: finestra in primo piano)"`
-	MaxElements int    `json:"max_elements,omitempty" jsonschema:"elementi massimi da elencare (default 150, max 400); i controlli interattivi hanno la precedenza sulle etichette"`
-	Screenshot  bool   `json:"screenshot,omitempty" jsonschema:"aggiunge uno screenshot con i riquadri numerati degli elementi"`
-	MaxWidth    int    `json:"max_width,omitempty" jsonschema:"larghezza dello screenshot annotato (default 1280)"`
+	Window      string `json:"window,omitempty" jsonschema:"substring of the window title to analyze (default: foreground window)"`
+	MaxElements int    `json:"max_elements,omitempty" jsonschema:"maximum elements to list (default 150, max 400); interactive controls take precedence over labels"`
+	Screenshot  bool   `json:"screenshot,omitempty" jsonschema:"adds a screenshot with numbered boxes around the elements"`
+	MaxWidth    int    `json:"max_width,omitempty" jsonschema:"width of the annotated screenshot (default 1280)"`
 }
 
 func snapshotTool(_ context.Context, _ *mcp.CallToolRequest, in snapshotIn) (*mcp.CallToolResult, any, error) {
 	out, err := runPS(psParams(map[string]any{"window": in.Window}, psSnapshot), 90*time.Second)
 	if err != nil {
-		return nil, nil, fmt.Errorf("snapshot non riuscito: %v", err)
+		return nil, nil, fmt.Errorf("snapshot failed: %v", err)
 	}
 	var snap uiSnapshot
 	if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &snap); err != nil {
-		return nil, nil, fmt.Errorf("risposta UI Automation non valida: %v", err)
+		return nil, nil, fmt.Errorf("invalid UI Automation response: %v", err)
 	}
 
 	maxN := in.MaxElements
@@ -187,8 +186,8 @@ func snapshotTool(_ context.Context, _ *mcp.CallToolRequest, in snapshotIn) (*mc
 		maxN = 400
 	}
 
-	// Selezione: prima i controlli interattivi, poi le etichette con testo,
-	// mantenendo l'ordine dell'albero.
+	// Selection: interactive controls first, then labels with text,
+	// keeping tree order.
 	keep := make([]bool, len(snap.Elements))
 	n := 0
 	for pass := 0; pass < 2 && n < maxN; pass++ {
@@ -225,28 +224,28 @@ func snapshotTool(_ context.Context, _ *mcp.CallToolRequest, in snapshotIn) (*mc
 	elemMu.Unlock()
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "Finestra: %q", snap.Window)
+	fmt.Fprintf(&b, "Window: %q", snap.Window)
 	if snap.Process != "" {
-		fmt.Fprintf(&b, " (processo %s)", snap.Process)
+		fmt.Fprintf(&b, " (process %s)", snap.Process)
 	}
-	fmt.Fprintf(&b, " — %d elementi", len(list))
+	fmt.Fprintf(&b, " — %d elements", len(list))
 	if omitted > 0 {
-		fmt.Fprintf(&b, " (altri %d omessi: aumenta max_elements o indica una finestra più specifica)", omitted)
+		fmt.Fprintf(&b, " (%d more omitted: increase max_elements or specify a more specific window)", omitted)
 	}
-	b.WriteString(". Usa il tool element con l'ID tra parentesi quadre.\n")
+	b.WriteString(". Use the element tool with the ID in square brackets.\n")
 	for _, e := range list {
 		fmt.Fprintf(&b, "[%d] %s", e.id, e.Type)
 		if name := clip(e.Name, 80); name != "" {
 			fmt.Fprintf(&b, " %q", name)
 		}
 		if e.Value != nil && *e.Value != "" && *e.Value != e.Name {
-			fmt.Fprintf(&b, " valore=%q", clip(*e.Value, 80))
+			fmt.Fprintf(&b, " value=%q", clip(*e.Value, 80))
 		}
 		if e.Toggle != nil {
-			fmt.Fprintf(&b, " stato=%s", *e.Toggle)
+			fmt.Fprintf(&b, " state=%s", *e.Toggle)
 		}
 		if !e.Enabled {
-			b.WriteString(" (disabilitato)")
+			b.WriteString(" (disabled)")
 		}
 		if e.Focus {
 			b.WriteString(" [focus]")
@@ -263,7 +262,7 @@ func snapshotTool(_ context.Context, _ *mcp.CallToolRequest, in snapshotIn) (*mc
 			drawElements(dst, m, list)
 		}})
 		if err != nil {
-			b.WriteString("\n(screenshot annotato non riuscito: " + err.Error() + ")")
+			b.WriteString("\n(annotated screenshot failed: " + err.Error() + ")")
 			return textResult(b.String()), nil, nil
 		}
 		res.Content = append(res.Content, shot.Content...)
@@ -285,7 +284,7 @@ var boxColors = []color.RGBA{
 	{145, 30, 180, 255}, {0, 128, 128, 255}, {170, 110, 40, 255}, {128, 0, 0, 255},
 }
 
-// drawElements disegna i riquadri numerati degli elementi sullo screenshot.
+// drawElements draws numbered boxes for the elements on the screenshot.
 func drawElements(dst *image.RGBA, m shotMap, list []uiElem) {
 	face := basicfont.Face7x13
 	for i, e := range list {
@@ -319,18 +318,18 @@ func drawElements(dst *image.RGBA, m shotMap, list []uiElem) {
 }
 
 // ---------------------------------------------------------------------------
-// Azioni su un elemento dell'ultimo snapshot
+// Actions on an element from the last snapshot
 // ---------------------------------------------------------------------------
 
 type elementIn struct {
-	ID         int    `json:"id" jsonschema:"ID dell'elemento nell'ultimo snapshot"`
+	ID         int    `json:"id" jsonschema:"ID of the element in the last snapshot"`
 	Action     string `json:"action,omitempty" jsonschema:"click (default) | double_click | right_click | hover | type"`
-	Text       string `json:"text,omitempty" jsonschema:"solo type: testo da scrivere nell'elemento"`
-	Clear      bool   `json:"clear,omitempty" jsonschema:"solo type: svuota il campo prima di scrivere (ctrl+a, canc)"`
-	Enter      bool   `json:"enter,omitempty" jsonschema:"solo type: preme Invio dopo il testo"`
-	Force      bool   `json:"force,omitempty" jsonschema:"agisce anche se l'utente sta usando il PC (solo con il suo consenso)"`
-	Screenshot *bool  `json:"screenshot,omitempty" jsonschema:"screenshot dopo l'azione (default true)"`
-	WaitMs     int    `json:"wait_ms,omitempty" jsonschema:"attesa in ms prima dello screenshot (default 600)"`
+	Text       string `json:"text,omitempty" jsonschema:"type only: text to write into the element"`
+	Clear      bool   `json:"clear,omitempty" jsonschema:"type only: clear the field before writing (ctrl+a, delete)"`
+	Enter      bool   `json:"enter,omitempty" jsonschema:"type only: press Enter after the text"`
+	Force      bool   `json:"force,omitempty" jsonschema:"acts even if the user is using the PC (only with their consent)"`
+	Screenshot *bool  `json:"screenshot,omitempty" jsonschema:"screenshot after the action (default true)"`
+	WaitMs     int    `json:"wait_ms,omitempty" jsonschema:"wait in ms before the screenshot (default 600)"`
 }
 
 func elementTool(_ context.Context, _ *mcp.CallToolRequest, in elementIn) (*mcp.CallToolResult, any, error) {
@@ -340,7 +339,7 @@ func elementTool(_ context.Context, _ *mcp.CallToolRequest, in elementIn) (*mcp.
 	win := elemWin
 	elemMu.Unlock()
 	if !ok {
-		return nil, nil, errors.New("ID non presente nell'ultimo snapshot: rifai snapshot")
+		return nil, nil, errors.New("ID not in the last snapshot: take a new snapshot")
 	}
 	if err := checkUserIdle(in.Force); err != nil {
 		return nil, nil, err
@@ -385,32 +384,32 @@ func elementTool(_ context.Context, _ *mcp.CallToolRequest, in elementIn) (*mcp.
 			err = pressCombo(k)
 		}
 	default:
-		err = fmt.Errorf("azione %q non valida", in.Action)
+		err = fmt.Errorf("invalid action %q", in.Action)
 	}
 	if err != nil {
 		return nil, nil, err
 	}
-	msg := fmt.Sprintf("Eseguito %s su [%d] %s %q.", action, in.ID, e.Type, clip(e.Name, 60))
+	msg := fmt.Sprintf("Performed %s on [%d] %s %q.", action, in.ID, e.Type, clip(e.Name, 60))
 	if age > 2*time.Minute {
-		msg += " (snapshot vecchio di oltre 2 minuti: se l'interfaccia è cambiata rifai snapshot)"
+		msg += " (snapshot older than 2 minutes: if the UI changed, take a new snapshot)"
 	}
 	return afterAction(msg, in.Screenshot, in.WaitMs), nil, nil
 }
 
 // ---------------------------------------------------------------------------
-// Attesa
+// Waiting
 // ---------------------------------------------------------------------------
 
 type waitForIn struct {
-	Window         string `json:"window,omitempty" jsonschema:"attende una finestra il cui titolo contiene questo testo"`
-	Text           string `json:"text,omitempty" jsonschema:"attende un elemento con questo testo nella finestra in primo piano (o un titolo di finestra)"`
-	Gone           bool   `json:"gone,omitempty" jsonschema:"attende invece che finestra/testo SPARISCANO (es. barra di avanzamento)"`
-	TimeoutSeconds int    `json:"timeout_seconds,omitempty" jsonschema:"attesa massima (default 30, max 300)"`
+	Window         string `json:"window,omitempty" jsonschema:"waits for a window whose title contains this text"`
+	Text           string `json:"text,omitempty" jsonschema:"waits for an element with this text in the foreground window (or a window title)"`
+	Gone           bool   `json:"gone,omitempty" jsonschema:"instead waits for the window/text to DISAPPEAR (e.g. progress bar)"`
+	TimeoutSeconds int    `json:"timeout_seconds,omitempty" jsonschema:"maximum wait (default 30, max 300)"`
 }
 
 func waitForTool(ctx context.Context, _ *mcp.CallToolRequest, in waitForIn) (*mcp.CallToolResult, any, error) {
 	if in.Window == "" && in.Text == "" {
-		return nil, nil, errors.New("indicare window e/o text")
+		return nil, nil, errors.New("specify window and/or text")
 	}
 	timeout := time.Duration(in.TimeoutSeconds) * time.Second
 	if timeout <= 0 {
@@ -421,9 +420,9 @@ func waitForTool(ctx context.Context, _ *mcp.CallToolRequest, in waitForIn) (*mc
 	}
 	start := time.Now()
 	deadline := start.Add(timeout)
-	verb := "comparsa"
+	verb := "appearance"
 	if in.Gone {
-		verb = "sparizione"
+		verb = "disappearance"
 	}
 
 	if in.Window != "" {
@@ -440,14 +439,14 @@ func waitForTool(ctx context.Context, _ *mcp.CallToolRequest, in waitForIn) (*mc
 				break
 			}
 			if time.Now().After(deadline) || ctx.Err() != nil {
-				return textResult(fmt.Sprintf("Timeout dopo %s: nessuna %s della finestra %q.", timeout, verb, in.Window)), nil, nil
+				return textResult(fmt.Sprintf("Timeout after %s: no %s of window %q.", timeout, verb, in.Window)), nil, nil
 			}
 			time.Sleep(500 * time.Millisecond)
 		}
 		if in.Text == "" {
-			msg := fmt.Sprintf("Finestra %q: %s rilevata dopo %ds.", in.Window, verb, int(time.Since(start).Seconds()))
+			msg := fmt.Sprintf("Window %q: %s detected after %ds.", in.Window, verb, int(time.Since(start).Seconds()))
 			if found != "" {
-				msg = fmt.Sprintf("Finestra %q comparsa dopo %ds.", found, int(time.Since(start).Seconds()))
+				msg = fmt.Sprintf("Window %q appeared after %ds.", found, int(time.Since(start).Seconds()))
 			}
 			return textResult(msg), nil, nil
 		}
@@ -459,7 +458,7 @@ func waitForTool(ctx context.Context, _ *mcp.CallToolRequest, in waitForIn) (*mc
 	}
 	out, err := runPS(psParams(map[string]any{"text": in.Text, "gone": in.Gone, "timeout": int(left.Seconds())}, psWaitText), left+60*time.Second)
 	if err != nil {
-		return nil, nil, fmt.Errorf("attesa non riuscita: %v", err)
+		return nil, nil, fmt.Errorf("wait failed: %v", err)
 	}
 	var r struct {
 		OK   bool    `json:"ok"`
@@ -467,14 +466,14 @@ func waitForTool(ctx context.Context, _ *mcp.CallToolRequest, in waitForIn) (*mc
 		Secs int     `json:"secs"`
 	}
 	if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &r); err != nil {
-		return nil, nil, fmt.Errorf("risposta non valida: %v", err)
+		return nil, nil, fmt.Errorf("invalid response: %v", err)
 	}
 	total := int(time.Since(start).Seconds())
 	if !r.OK {
-		return textResult(fmt.Sprintf("Timeout dopo %ds: nessuna %s del testo %q.", total, verb, in.Text)), nil, nil
+		return textResult(fmt.Sprintf("Timeout after %ds: no %s of text %q.", total, verb, in.Text)), nil, nil
 	}
 	if r.Hit != nil {
-		return textResult(fmt.Sprintf("Testo trovato dopo %ds: %q.", total, clip(*r.Hit, 120))), nil, nil
+		return textResult(fmt.Sprintf("Text found after %ds: %q.", total, clip(*r.Hit, 120))), nil, nil
 	}
-	return textResult(fmt.Sprintf("Testo %q sparito dopo %ds.", in.Text, total)), nil, nil
+	return textResult(fmt.Sprintf("Text %q disappeared after %ds.", in.Text, total)), nil, nil
 }

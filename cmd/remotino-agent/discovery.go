@@ -16,16 +16,16 @@ import (
 	"time"
 )
 
-// Protocollo di ricerca automatica (condiviso con remotino-bridge):
+// Auto-discovery protocol (shared with remotino-bridge):
 //
-//	bridge → broadcast UDP 38712:  "REMOTINO_DISCOVER v2 <nonce esadecimale>"
-//	agent  → unicast al mittente:  JSON discoveryReply
+//	bridge → UDP broadcast 38712:  "REMOTINO_DISCOVER v2 <hex nonce>"
+//	agent  → unicast to sender:  JSON discoveryReply
 //
-// Il token non viene mai inviato. La risposta contiene però proof =
-// HMAC-SHA256(token, nonce|host|port|ips): il bridge, che conosce il token,
-// verifica che la risposta venga davvero dal PC con quel token e che l'IP del
-// mittente sia tra quelli firmati, prima di inviargli il token via HTTP.
-// Un impostore in LAN non può quindi farsi mandare il token.
+// The token is never sent. The reply does contain proof =
+// HMAC-SHA256(token, nonce|host|port|ips): the bridge, which knows the token,
+// verifies that the reply really comes from the PC with that token and that the
+// sender's IP is among the signed ones, before sending it the token via HTTP.
+// An impostor on the LAN therefore cannot get the token sent to it.
 const (
 	discoveryPort   = 38712
 	discoveryPrefix = "REMOTINO_DISCOVER v2 "
@@ -52,13 +52,13 @@ func discoveryProof(token, nonce, host string, port int, ips []string) string {
 func startDiscoveryResponder(port int, fixedToken bool) string {
 	conn, err := net.ListenUDP("udp4", &net.UDPAddr{Port: discoveryPort})
 	if err != nil {
-		return fmt.Sprintf("non disponibile (UDP %d occupata: %v)", discoveryPort, err)
+		return fmt.Sprintf("unavailable (UDP %d in use: %v)", discoveryPort, err)
 	}
 	host, _ := os.Hostname()
 	started := time.Now().Format(time.RFC3339)
 
-	// Limiti contro l'uso come amplificatore: una risposta ogni 500 ms per
-	// mittente, al massimo 20 al secondo in tutto.
+	// Limits against use as an amplifier: one reply per 500 ms per
+	// sender, at most 20 per second overall.
 	var (
 		mu        sync.Mutex
 		lastBySrc = map[string]time.Time{}
@@ -119,5 +119,5 @@ func startDiscoveryResponder(port int, fixedToken bool) string {
 			_, _ = conn.WriteToUDP(reply, from)
 		}
 	}()
-	return fmt.Sprintf("attiva (UDP %d)", discoveryPort)
+	return fmt.Sprintf("active (UDP %d)", discoveryPort)
 }

@@ -1,15 +1,15 @@
 @echo off
 setlocal
-rem Installa remotino-bridge sulla workstation e lo registra in Claude Desktop.
-rem Esegue installa-remotino-bridge.ps1 ignorando i criteri di esecuzione (firme).
-rem Uso:  installa-remotino-bridge.cmd
-rem       installa-remotino-bridge.cmd -Token "TOKEN-DI-LABORATORIO"
-rem Lanciarlo da utente normale (NON "Esegui come amministratore"),
-rem cosi' la config finisce nel profilo dell'utente che usa Claude Desktop.
+rem Installs remotino-bridge on the workstation and registers it in Claude Desktop.
+rem Runs installa-remotino-bridge.ps1 bypassing the execution policy (signatures).
+rem Usage:  installa-remotino-bridge.cmd
+rem          installa-remotino-bridge.cmd -Token "LAB-TOKEN"
+rem Run it as a normal user (NOT "Run as administrator"),
+rem so the config ends up in the profile of the user who runs Claude Desktop.
 
 set "PS1=%~dp0installa-remotino-bridge.ps1"
 if not exist "%PS1%" (
-  echo File non trovato: %PS1%
+  echo File not found: %PS1%
   pause
   exit /b 1
 )
@@ -19,9 +19,9 @@ set "RC=%ERRORLEVEL%"
 
 echo.
 if not "%RC%"=="0" (
-  echo Installazione NON riuscita ^(codice %RC%^). Leggi il messaggio qui sopra.
+  echo Installation FAILED ^(code %RC%^). Read the message above.
 ) else (
-  echo Installazione completata.
+  echo Installation complete.
 )
 pause
 exit /b %RC%
