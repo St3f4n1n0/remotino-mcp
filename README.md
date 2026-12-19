@@ -96,7 +96,7 @@ remotino-agent.exe [-mode lan|remoto] [-port 38711] [-token T] [-idle 4h] [-elev
 
 | Option | Meaning |
 |---|---|
-| `-mode` | `lan` (default): LAN only, no download. `remoto`: downloads the latest cloudflared into %TEMP% at startup and exposes a temporary public URL (Cloudflare quick tunnel, no account, no domain); removed on exit. |
+| `-mode` | `lan` (default): LAN only, no download. `remoto` (or `remote`): downloads the latest cloudflared into a private folder under %TEMP%, verifies its checksum and exposes a temporary public URL (Cloudflare quick tunnel, no account, no domain); removed on exit. The URL stays the same after `request_elevation`. Without `-mode` the agent asks at startup. |
 | `-token` / `REMOTINO_TOKEN` | Fixed "lab token" (min. 16 chars) instead of a random one-time token. With `labtoken.txt` next to the launcher, you just say "connect to the PC". |
 | `-elevate` | Ask for admin rights at startup. If refused, start anyway with reduced features. |
 | `-fw` | When elevated, add temporary inbound firewall rules (private/domain profiles only) and remove them on exit. |
@@ -113,9 +113,14 @@ Please read [SECURITY.md](SECURITY.md). In short:
 - Anyone holding the token can fully control the PC with the agent's
   privileges. The token is 128-bit random and per session by default.
 - The traffic is **plain HTTP on the LAN**. Use it on networks you trust (your
-  lab). For remote PCs use `-mode remoto` (temporary Cloudflare tunnel, HTTPS
-  end-to-end) or a private overlay (e.g. Tailscale or WireGuard). Never
-  port-forward the agent.
+  lab). For remote PCs use `-mode remoto` or a private overlay (e.g. Tailscale
+  or WireGuard). Never port-forward the agent.
+- In `-mode remoto` the traffic is HTTPS up to Cloudflare and then travels
+  through the encrypted tunnel to the PC. Cloudflare terminates TLS, so it
+  could see the traffic. The agent listens on 127.0.0.1 only, always uses a
+  one-time token (`labtoken.txt` is ignored), and applies lockout and `-allow`
+  to the caller's real IP. cloudflared is checked against the SHA-256
+  published in its release notes before it runs.
 - Browser requests (any `Origin` header) are rejected, which blocks DNS
   rebinding and CSRF. After 10 failed token attempts an IP is locked out for
   one minute, and failed attempts are shown in the console.

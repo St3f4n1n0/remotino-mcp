@@ -11,10 +11,22 @@
 - `-mode lan` keeps the previous behaviour (LAN, no download).
 - `lab_connect` in the bridge accepts a full `https://...trycloudflare.com`
   URL for remote connections.
+- cloudflared is verified against the SHA-256 published in its release notes
+  and runs from a fresh private folder (no global `taskkill`). ARM64 PCs use
+  the x64 build, since there is no native Windows ARM64 build.
+- `request_elevation` hands the running tunnel over to the elevated instance:
+  the public URL stays the same and the session resumes.
+- Remote mode always uses a one-time token (`labtoken.txt` is ignored; an
+  explicit `-token` needs ≥ 32 chars). Lockout and `-allow` apply to the
+  caller's real IP (`Cf-Connecting-Ip`, trusted only from loopback).
+- Responses are plain JSON in remote mode, since quick tunnels don't support
+  Server-Sent Events.
+- `-mode remote` is accepted as an alias of `remoto`.
 
 ### Internationalisation
 - Console texts are bilingual (Italian/English) with automatic locale
-  detection; `REMOTINO_LANG=it|en` forces the language.
+  detection (user locale via `GetUserDefaultLocaleName`); `REMOTINO_LANG=it|en`
+  forces the language.
 - All code comments and AI-facing tool descriptions in English.
 
 ## 1.0.0 — 2026-12-14

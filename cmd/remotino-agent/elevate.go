@@ -41,6 +41,9 @@ func newElevateTool(port int) mcp.ToolHandlerFor[elevateIn, any] {
 				// The elevated instance waits for the port to be free: we exit
 				// after answering the in-progress call.
 				log.Print(tr("Privilegi concessi: riavvio come amministratore (stesso token, stessa porta).", "Privileges granted: restarting as administrator (same token, same port)."))
+				// In remote mode the elevated instance adopts the running
+				// tunnel: the public URL stays the same.
+				tunnelHandedOff.Store(activeTunnel != nil)
 				go func() {
 					time.Sleep(1500 * time.Millisecond)
 					exit(0)

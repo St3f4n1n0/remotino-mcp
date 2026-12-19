@@ -123,6 +123,9 @@ func childArgs(port int) []string {
 	if cfg.allow != "" {
 		args = append(args, "-allow", cfg.allow)
 	}
+	if t := activeTunnel; t != nil {
+		args = append(args, "-tunnel-url", t.url, "-tunnel-pid", fmt.Sprint(t.pid), "-tunnel-dir", t.dir)
+	}
 	if cfg.deny != "" {
 		args = append(args, "-deny", cfg.deny)
 	}
@@ -146,6 +149,9 @@ func main() {
 		awakeFlag     = flag.Bool("awake", true, "prevents sleep, screen off and idle lock while remotino-agent is open")
 		elevateFlag   = flag.Bool("elevate", true, "asks for administrator privileges at startup (continues anyway if declined)")
 		handoffFlag   = flag.Bool("handoff", false, "internal: waits for the port to be free (elevated restart)")
+		tunnelURLFlag = flag.String("tunnel-url", "", "internal: quick tunnel handed over on elevated restart")
+		tunnelPIDFlag = flag.Int("tunnel-pid", 0, "internal: cloudflared process handed over on elevated restart")
+		tunnelDirFlag = flag.String("tunnel-dir", "", "internal: cloudflared folder handed over on elevated restart")
 		versionFlag   = flag.Bool("version", false, "prints the version and exits")
 	)
 	flag.Parse()
@@ -154,16 +160,11 @@ func main() {
 		return
 	}
 
-	// Language override: REMOTINO_LANG=it|en forces the console language.
-	switch strings.ToLower(os.Getenv("REMOTINO_LANG")) {
-	case "it":
-		isItalian = true
-	case "en":
-		isItalian = false
-	}
-
 	cfg = config{mode: modePrompt(*modeFlag), port: *portFlag, idle: *idleFlag, fw: *fwFlag, discovery: *discoveryFlag,
 		screen: *screenFlag, awake: *awakeFlag, control: *controlFlag, allow: *allowFlag, deny: *denyFlag}
+	if cfg.mode == "remote" {
+		cfg.mode = "remoto"
+	}
 	if cfg.mode != "lan" && cfg.mode != "remoto" {
 		log.Fatalf("-mode must be lan or remoto")
 	}
@@ -171,7 +172,9 @@ func main() {
 	switch {
 	case *tokenFlag != "":
 		cfg.token, cfg.fixedToken = *tokenFlag, true
-	case strings.TrimSpace(os.Getenv("REMOTINO_TOKEN")) != "":
+	case cfg.mode == "lan" && strings.TrimSpace(os.Getenv("REMOTINO_TOKEN")) != "":
+		// The lab token (labtoken.txt) is a LAN convenience: on the internet
+		// only one-time tokens are used, unless -token is given explicitly.
 		cfg.token, cfg.fixedToken = strings.TrimSpace(os.Getenv("REMOTINO_TOKEN")), true
 	case *sessionToken != "":
 		cfg.token = *sessionToken
@@ -181,6 +184,10 @@ func main() {
 			log.Fatalf("token generation: %v", err)
 		}
 		cfg.token = hex.EncodeToString(b)
+	}
+	if cfg.fixedToken && cfg.mode == "remoto" && len(cfg.token) < 32 {
+		log.Fatal(tr("in modalità remota un token fisso deve avere almeno 32 caratteri",
+			"in remote mode a fixed token must have at least 32 characters"))
 	}
 	if cfg.fixedToken && len(cfg.token) < 16 {
 		log.Fatalf("the lab token must have at least 16 characters")
@@ -251,21 +258,28 @@ func main() {
 	lastActivity.Store(time.Now().UnixNano())
 	root := guard(mcp.NewStreamableHTTPHandler(
 		func(r *http.Request) *mcp.Server { return server },
-		&mcp.StreamableHTTPOptions{SessionTimeout: cfg.idle},
+		// Quick tunnels buffer Server-Sent Events: in remote mode answer with plain JSON.
+		&mcp.StreamableHTTPOptions{SessionTimeout: cfg.idle, JSONResponse: cfg.mode == "remoto"},
 	), cfg.token, &lastActivity)
 
 	// Remote mode: temporary Cloudflare tunnel (URL changes on every start).
 	tunnelURL := ""
 	if cfg.mode == "remoto" {
-		if err := downloadCloudflared(); err != nil {
-			fatalf("%v", err)
+		var t *tunnel
+		if *tunnelURLFlag != "" {
+			t, err = adoptTunnel(*tunnelURLFlag, *tunnelPIDFlag, *tunnelDirFlag)
+		} else {
+			var dir, exe string
+			if dir, exe, err = downloadCloudflared(); err == nil {
+				t, err = startCloudflared(dir, exe, port)
+			}
 		}
-		cmd, u, err := startCloudflared(port)
 		if err != nil {
 			fatalf("%v", err)
 		}
-		tunnelURL = u
-		onExit(func() { stopCloudflared(cmd) })
+		activeTunnel = t
+		tunnelURL = t.url
+		onExit(func() { stopTunnel(t) })
 	}
 
 	fwStatus := tr("disattivata (-fw=false)", "disabled (-fw=false)")
@@ -342,11 +356,8 @@ func guard(next http.Handler, token string, lastActivity *atomic.Int64) http.Han
 		failWindow = time.Minute
 	)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		host, _, err := net.SplitHostPort(r.RemoteAddr)
-		if err != nil {
-			host = r.RemoteAddr
-		}
-		if !ipAllowed(r.RemoteAddr) {
+		host := clientIP(r)
+		if !ipAllowed(host) {
 			http.Error(w, `{"error":"forbidden"}`, http.StatusForbidden)
 			return
 		}
@@ -466,8 +477,13 @@ func printBanner(port int, admin bool, elevNote, fwStatus, discStatus, awakeStat
 		fmt.Fprintln(&b, tr(" Token: token di laboratorio (impostato con -token / REMOTINO_TOKEN)",
 			" Token: lab token (set with -token / REMOTINO_TOKEN)"))
 		fmt.Fprintln(&b)
-		fmt.Fprintln(&b, tr(" In chat basta dire: \"collegati al PC "+host+"\"",
-			"In chat just say: \"connect to PC "+host+"\""))
+		if cfg.mode == "remoto" {
+			fmt.Fprintln(&b, tr(" Da incollare in chat:", " Paste in chat:"))
+			fmt.Fprintf(&b, "   %s\n", fmt.Sprintf(tr("collegati a %s", "connect to %s"), tunnelURL))
+		} else {
+			fmt.Fprintln(&b, tr(" In chat basta dire: \"collegati al PC "+host+"\"",
+				" In chat just say: \"connect to PC "+host+"\""))
+		}
 	} else {
 		fmt.Fprintln(&b, tr(" Token (valido solo per questa sessione):", " Token (valid only for this session):"))
 		fmt.Fprintf(&b, "   %s\n", cfg.token)
@@ -568,4 +584,23 @@ func ipAllowed(remote string) bool {
 		}
 	}
 	return false
+}
+
+// clientIP returns the caller's IP. In remote mode every request arrives from
+// the local cloudflared, which reports the real address in Cf-Connecting-Ip:
+// it is trusted only on loopback connections, so lockout and -allow apply to
+// the real caller and not to the tunnel.
+func clientIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	if cfg.mode == "remoto" {
+		if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+			if cf := net.ParseIP(strings.TrimSpace(r.Header.Get("Cf-Connecting-Ip"))); cf != nil {
+				return cf.String()
+			}
+		}
+	}
+	return host
 }

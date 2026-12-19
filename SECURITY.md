@@ -8,7 +8,9 @@ files, screen, keyboard and mouse. Treat the token like an admin password.
 | Asset / risk | Mitigation |
 |---|---|
 | Token guessed or brute-forced | 128-bit random per-session token by default. Lab tokens must be ≥ 16 chars. Constant-time comparison. 10 failures per minute lock out the source IP. Failed attempts are shown in the agent console. |
-| Token sniffed on the network | **Not mitigated: traffic is plain HTTP.** Use only on trusted LANs or inside an encrypted overlay (Tailscale/WireGuard). |
+| Token sniffed on the network | **LAN mode: not mitigated, traffic is plain HTTP.** Use only on trusted LANs or inside an encrypted overlay (Tailscale/WireGuard). Remote mode: HTTPS to Cloudflare, then the encrypted tunnel; Cloudflare terminates TLS. |
+| Agent exposed on the internet (remote mode) | Listens on 127.0.0.1 only behind the quick tunnel. Always a one-time 128-bit token (a lab token from the environment is ignored, an explicit `-token` needs ≥ 32 chars). Lockout and `-allow` use the real caller IP from `Cf-Connecting-Ip`, trusted only on loopback connections. The URL changes on every start and dies with the agent. |
+| Tampered cloudflared download | Fetched from the official GitHub release into a fresh private folder under `%TEMP%` and checked against the SHA-256 in the release notes before it runs. It is removed on exit. |
 | Rogue host on the LAN harvesting the token through discovery | The discovery query carries a random nonce. Replies carry `HMAC-SHA256(token, nonce, host, port, ips)`, and the bridge sends the token only to replies that verify **and** come from a signed IP. The token itself is never broadcast. |
 | Malicious web page attacking the agent (DNS rebinding, CSRF) | Any request with an `Origin` header is rejected, and the token is never accepted in the URL. |
 | Token leaking to another host through HTTP redirects | The bridge never follows redirects. |

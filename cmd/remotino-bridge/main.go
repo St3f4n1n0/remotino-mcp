@@ -311,7 +311,7 @@ type discoverIn struct {
 }
 
 type connectIn struct {
-	Target string `json:"target,omitempty" jsonschema:"PC to connect to: hostname, IP, IP:port or full URL (http://IP:PORT/mcp). Empty = the only PC found in the LAN"`
+	Target string `json:"target,omitempty" jsonschema:"PC to connect to: hostname, IP, IP:port, full URL (http://IP:PORT/mcp) or, for remote mode, the https://...trycloudflare.com URL. Empty = the only PC found in the LAN"`
 	Token  string `json:"token,omitempty" jsonschema:"token shown in the remotino-agent console; if empty, use the configured lab token (REMOTINO_BRIDGE_TOKEN)"`
 	Alias  string `json:"alias,omitempty" jsonschema:"short name to refer to the PC by (default: hostname)"`
 }
@@ -854,7 +854,8 @@ func registerTools(s *mcp.Server, b *bridge) {
 
 const instructions = `remotino-bridge connects the AI to PCs under assistance on which the operator started remotino-agent.
 Flow: lab_discover to see the PCs in the LAN → lab_connect (target and token as indicated by the operator,
-or empty if there is a single PC and a lab token) → pc_system_info / pc_health_report for diagnosis →
+or empty if there is a single PC and a lab token; for a PC in remote mode the target is the
+https://...trycloudflare.com URL shown in its console) → pc_system_info / pc_health_report for diagnosis →
 pc_shell_exec for targeted PowerShell commands. For the graphical interface: pc_snapshot + pc_element
 (preferable, by ID), pc_window for windows and launching consoles (.msc, ms-settings:), pc_wait_for to
 wait; pc_screenshot/pc_mouse/pc_keyboard when you need to see or act by coordinates.

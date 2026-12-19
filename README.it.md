@@ -67,7 +67,7 @@ Gli esempi di configurazione manuale per Claude Desktop e OpenCode sono nel
 
 | Opzione | Significato |
 |---|---|
-| `-mode` | `lan` (default): solo LAN, nessun download. `remoto`: scarica cloudflared in %TEMP% all'avvio ed espone un URL pubblico temporaneo (tunnel Cloudflare, senza account né dominio); rimosso all'uscita. |
+| `-mode` | `lan` (default): solo LAN, nessun download. `remoto` (o `remote`): scarica cloudflared in una cartella privata sotto %TEMP%, ne verifica il checksum ed espone un URL pubblico temporaneo (tunnel Cloudflare, senza account né dominio); rimosso all'uscita. L'URL resta lo stesso dopo `request_elevation`. Senza `-mode` l'agent lo chiede all'avvio. |
 | `-token` / `REMOTINO_TOKEN` | Token di laboratorio fisso (almeno 16 caratteri) al posto di quello monouso. Con `labtoken.txt` accanto al launcher basta dire "collegati al PC". |
 | `-elevate` | All'avvio chiede i privilegi di amministratore; se rifiutati parte con funzioni ridotte. |
 | `-fw` | Se elevato, crea regole firewall temporanee (solo reti private e di dominio) e le rimuove all'uscita. |
@@ -84,9 +84,14 @@ Leggi [SECURITY.md](SECURITY.md). In sintesi:
 - Chi ha il token controlla il PC con i privilegi dell'agent. Il token è
   casuale a 128 bit e, di default, vale per una sola sessione.
 - Il traffico è **HTTP in chiaro sulla LAN**: va usato su reti fidate. Per PC
-  fuori dalla LAN usa `-mode remoto` (tunnel Cloudflare temporaneo, HTTPS
-  end-to-end) o una rete privata sovrapposta (Tailscale, WireGuard), mai un
-  port forwarding.
+  fuori dalla LAN usa `-mode remoto` o una rete privata sovrapposta
+  (Tailscale, WireGuard), mai un port forwarding.
+- Con `-mode remoto` il traffico è HTTPS fino a Cloudflare e poi passa nel
+  tunnel cifrato fino al PC. Cloudflare termina il TLS, quindi potrebbe vedere
+  il traffico. L'agent ascolta solo su 127.0.0.1, usa sempre un token monouso
+  (`labtoken.txt` viene ignorato) e applica blocco dei tentativi e `-allow`
+  all'IP reale di chi si collega. cloudflared viene verificato con lo SHA-256
+  pubblicato nelle note di rilascio prima di essere eseguito.
 - Le richieste dai browser vengono rifiutate, il che blocca DNS rebinding e
   CSRF. Dopo 10 token sbagliati l'IP viene bloccato per un minuto, e i
   tentativi compaiono in console.

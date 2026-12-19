@@ -7,6 +7,8 @@ import (
 	"image"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"strings"
 	"sync/atomic"
 	"testing"
 )
@@ -123,5 +125,48 @@ func TestTruncateUTF8(t *testing.T) {
 		if r == '�' {
 			t.Fatal("carattere spezzato")
 		}
+	}
+}
+
+func TestClientIPBehindTunnel(t *testing.T) {
+	defer func() { cfg.mode = "" }()
+	r := httptest.NewRequest("POST", "/mcp", nil)
+	r.Header.Set("Cf-Connecting-Ip", "203.0.113.7")
+
+	cfg.mode = "lan"
+	r.RemoteAddr = "127.0.0.1:5000"
+	if got := clientIP(r); got != "127.0.0.1" {
+		t.Fatalf("LAN mode must ignore Cf-Connecting-Ip: %s", got)
+	}
+	cfg.mode = "remoto"
+	if got := clientIP(r); got != "203.0.113.7" {
+		t.Fatalf("remote mode via tunnel: %s", got)
+	}
+	r.RemoteAddr = "10.0.0.9:5000"
+	if got := clientIP(r); got != "10.0.0.9" {
+		t.Fatalf("the header is trusted only from loopback: %s", got)
+	}
+}
+
+func TestTunnelLogParsing(t *testing.T) {
+	dir := t.TempDir()
+	p := dir + "/cloudflared.log"
+	log := "INF Requesting new quick Tunnel on trycloudflare.com...\n" +
+		"ERR failed to reach https://api.trycloudflare.com/tunnel\n" +
+		"INF |  https://brave-lion-example.trycloudflare.com  |\n"
+	if err := os.WriteFile(p, []byte(log), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := findTunnelURL(p); got != "https://brave-lion-example.trycloudflare.com" {
+		t.Fatalf("URL: %q", got)
+	}
+	if _, err := adoptTunnel("https://evil.example.com", 1, dir); err == nil {
+		t.Fatal("foreign URL accepted")
+	}
+}
+
+func TestCloudflaredAsset(t *testing.T) {
+	if a := cloudflaredAsset(); a == "" || strings.Contains(a, "windows-arm64") {
+		t.Fatalf("asset: %q", a)
 	}
 }

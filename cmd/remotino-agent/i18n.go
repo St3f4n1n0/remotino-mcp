@@ -1,31 +1,31 @@
 // Copyright (c) 2026 St3f4n1n0
 // SPDX-License-Identifier: MIT
 
-//go:build windows
-
 package main
 
 import (
+	"os"
 	"strings"
-	"syscall"
-	"unicode/utf16"
-	"unsafe"
 )
 
-// localeIsItalian reports whether the PC user locale is Italian.
-func localeIsItalian() bool {
-	kernel32 := syscall.NewLazyDLL("kernel32.dll")
-	getLocaleInfoEx := kernel32.NewProc("GetLocaleInfoEx")
-	name, _ := syscall.UTF16FromString(".DEFAULT") // LOCALE_NAME_USER_DEFAULT
-	buf := make([]uint16, 16)
-	r1, _, _ := getLocaleInfoEx.Call(
-		uintptr(unsafe.Pointer(&name[0])),
-		0x3, // LOCALE_SABBREVLANGNAME
-		uintptr(unsafe.Pointer(&buf[0])),
-		uintptr(len(buf)-1),
-	)
-	if r1 == 0 {
+// isItalian selects the console language: REMOTINO_LANG=it|en forces it,
+// otherwise it follows the user's locale.
+var isItalian = detectItalian()
+
+func detectItalian() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("REMOTINO_LANG"))) {
+	case "it":
+		return true
+	case "en":
 		return false
 	}
-	return strings.HasPrefix(string(utf16.Decode(buf)), "IT")
+	return localeIsItalian()
+}
+
+// tr returns the Italian or English variant of a console message.
+func tr(it, en string) string {
+	if isItalian {
+		return it
+	}
+	return en
 }
