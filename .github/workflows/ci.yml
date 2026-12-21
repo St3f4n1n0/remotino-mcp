@@ -7,12 +7,18 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   check:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
       - name: gofmt
@@ -23,6 +29,12 @@ jobs:
           GOOS=windows GOARCH=arm64 go vet ./...
           go vet ./...
       - name: test
-        run: go test ./...
+        run: go test -race ./...
       - name: build
         run: ./build.sh ci
+      - name: govulncheck (built binaries)
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@latest
+          for b in dist/agent/*.exe dist/bridge/*.exe; do
+            echo "== $b"; "$(go env GOPATH)/bin/govulncheck" -mode binary "$b"
+          done

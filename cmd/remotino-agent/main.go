@@ -371,6 +371,13 @@ func guard(next http.Handler, token string, lastActivity *atomic.Int64) http.Han
 		}
 
 		mu.Lock()
+		if len(fails) > 4096 { // many sources (e.g. through the tunnel): drop expired entries
+			for k, v := range fails {
+				if time.Since(v.first) > failWindow {
+					delete(fails, k)
+				}
+			}
+		}
 		fi := fails[host]
 		if fi != nil && time.Since(fi.first) > failWindow {
 			delete(fails, host)

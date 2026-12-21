@@ -217,3 +217,22 @@ func TestTunnelHostHeader(t *testing.T) {
 		t.Fatalf("remote from loopback: %d", c)
 	}
 }
+
+func TestAdoptTunnelValidation(t *testing.T) {
+	tmp := os.TempDir()
+	bad := []struct{ url, dir string }{
+		{"https://evil.example.com", tmp + "/remotino-cf-1"},
+		{"https://a-b.trycloudflare.com", "/etc/remotino-cf-1"},
+		{"https://a-b.trycloudflare.com", tmp + "/other"},
+		{"https://a-b.trycloudflare.com", tmp + "/remotino-cf-1/../../x"},
+	}
+	for _, b := range bad {
+		if _, err := adoptTunnel(b.url, os.Getpid(), b.dir); err == nil {
+			t.Errorf("accepted %q %q", b.url, b.dir)
+		}
+	}
+	// A valid-looking folder whose PID is not its cloudflared.exe (PID reuse).
+	if _, err := adoptTunnel("https://a-b.trycloudflare.com", os.Getpid(), tmp+"/remotino-cf-1"); err == nil {
+		t.Error("foreign process accepted")
+	}
+}

@@ -9,6 +9,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 )
@@ -30,3 +31,9 @@ func isAdmin() bool { return os.Geteuid() == 0 }
 func openFirewall(port int, discovery, admin bool) string {
 	return "non gestito su questo sistema"
 }
+
+func processImagePath(pid int) (string, error) {
+	return os.Readlink(fmt.Sprintf("/proc/%d/exe", pid))
+}
+
+func lockDownDir(dir string) error { return nil }

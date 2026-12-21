@@ -1,5 +1,29 @@
 # Changelog
 
+## 2.0.2 — 2026-12-21
+
+### Security
+- Built with **Go 1.27.5**, which fixes six standard-library vulnerabilities
+  found by `govulncheck` in the 2.0.1 binaries (net/http, net/http/httputil,
+  mime/multipart, encoding/json). Indirect dependencies updated.
+- Elevated agent: the cloudflared folder is restricted to SYSTEM and
+  Administrators before the download, so a non-elevated process can't swap
+  the binary that the elevated agent runs.
+- Tunnel hand-over on elevation: the folder must be a `remotino-cf-*` folder
+  directly under `%TEMP%`, and the PID must belong to its `cloudflared.exe`.
+  On exit the process is killed only after the same check (PID reuse).
+- The failed-attempt table is pruned when it grows, which bounds memory with
+  many sources behind the tunnel.
+
+### Repository
+- GitHub Actions pinned to commit SHAs and updated (checkout v7, setup-go v7,
+  action-gh-release v3), with least-privilege permissions and
+  `persist-credentials: false`.
+- New CodeQL workflow (Go and Actions, `security-extended`), `govulncheck`
+  in CI and in the release, `go test -race`.
+- Releases carry signed build provenance (`gh attestation verify`).
+- Dependabot for Go modules and GitHub Actions.
+
 ## 2.0.1 — 2026-12-21
 
 ### Fixed

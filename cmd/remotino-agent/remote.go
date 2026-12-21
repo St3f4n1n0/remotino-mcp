@@ -114,6 +114,11 @@ func downloadCloudflared() (dir, exe string, err error) {
 	if err != nil {
 		return "", "", err
 	}
+	if err := lockDownDir(dir); err != nil {
+		os.RemoveAll(dir)
+		return "", "", fmt.Errorf(tr("protezione della cartella di cloudflared non riuscita: %v",
+			"could not protect the cloudflared folder: %v"), err)
+	}
 	exe = filepath.Join(dir, "cloudflared.exe")
 	f, err := os.Create(exe)
 	if err != nil {
@@ -199,8 +204,10 @@ func stopTunnel(t *tunnel) {
 	if t == nil || tunnelHandedOff.Load() {
 		return
 	}
-	if p, err := os.FindProcess(t.pid); err == nil {
-		_ = p.Kill()
+	if t.ownsProcess() {
+		if p, err := os.FindProcess(t.pid); err == nil {
+			_ = p.Kill()
+		}
 	}
 	for i := 0; i < 10; i++ { // the executable is locked until the process is gone
 		if err := os.RemoveAll(t.dir); err == nil {
@@ -210,15 +217,30 @@ func stopTunnel(t *tunnel) {
 	}
 }
 
-// adoptTunnel takes over a tunnel started by the previous (non-elevated) instance.
+// ownsProcess checks that pid is still our cloudflared (PIDs are reused):
+// only then may it be killed.
+func (t *tunnel) ownsProcess() bool {
+	img, err := processImagePath(t.pid)
+	return err == nil && strings.EqualFold(filepath.Clean(img), filepath.Join(t.dir, "cloudflared.exe"))
+}
+
+// adoptTunnel takes over a tunnel started by the previous (non-elevated)
+// instance. The parameters come from the command line of an elevated process,
+// so they are validated strictly: the folder must be a remotino-cf-* folder
+// directly under %TEMP% and the PID must belong to its cloudflared.exe.
 func adoptTunnel(url string, pid int, dir string) (*tunnel, error) {
-	if !cloudflaredURLRe.MatchString(url) || pid <= 0 || !strings.HasPrefix(filepath.Base(dir), "remotino-cf-") {
+	dir = filepath.Clean(dir)
+	if !cloudflaredURLRe.MatchString(url) || pid <= 0 ||
+		!strings.HasPrefix(filepath.Base(dir), "remotino-cf-") ||
+		!strings.EqualFold(filepath.Dir(dir), filepath.Clean(os.TempDir())) {
 		return nil, errors.New(tr("parametri del tunnel non validi", "invalid tunnel parameters"))
 	}
-	if _, err := os.FindProcess(pid); err != nil {
-		return nil, fmt.Errorf(tr("il processo cloudflared %d non esiste più", "cloudflared process %d is gone"), pid)
+	t := &tunnel{url: url, pid: pid, dir: dir}
+	if !t.ownsProcess() {
+		return nil, fmt.Errorf(tr("il processo %d non è il cloudflared di questa sessione",
+			"process %d is not this session's cloudflared"), pid)
 	}
-	return &tunnel{url: url, pid: pid, dir: dir}, nil
+	return t, nil
 }
 
 // modePrompt asks for the network mode when -mode was not given; empty or a

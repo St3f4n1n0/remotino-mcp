@@ -127,3 +127,38 @@ func toUNC(path string) string {
 	}
 	return unc
 }
+
+// processImagePath returns the full path of a process's executable.
+func processImagePath(pid int) (string, error) {
+	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
+	if err != nil {
+		return "", err
+	}
+	defer windows.CloseHandle(h)
+	buf := make([]uint16, windows.MAX_LONG_PATH)
+	size := uint32(len(buf))
+	if err := windows.QueryFullProcessImageName(h, 0, &buf[0], &size); err != nil {
+		return "", err
+	}
+	return windows.UTF16ToString(buf[:size]), nil
+}
+
+// lockDownDir restricts a folder to SYSTEM and Administrators when the agent
+// is elevated: a non-elevated process of the same user (it can write to
+// %TEMP%) must not be able to swap cloudflared.exe before an elevated agent
+// runs it.
+func lockDownDir(dir string) error {
+	if !isAdmin() {
+		return nil
+	}
+	sd, err := windows.SecurityDescriptorFromString("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)")
+	if err != nil {
+		return err
+	}
+	dacl, _, err := sd.DACL()
+	if err != nil {
+		return err
+	}
+	return windows.SetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT,
+		windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, dacl, nil)
+}
