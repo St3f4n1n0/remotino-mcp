@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestParseKeys(t *testing.T) {
@@ -168,5 +169,51 @@ func TestTunnelLogParsing(t *testing.T) {
 func TestCloudflaredAsset(t *testing.T) {
 	if a := cloudflaredAsset(); a == "" || strings.Contains(a, "windows-arm64") {
 		t.Fatalf("asset: %q", a)
+	}
+}
+
+// Behind the Cloudflare tunnel requests reach 127.0.0.1 with Host
+// xxx.trycloudflare.com: they must pass in remote mode (bug of 2.0.0: 403
+// from the SDK's localhost DNS-rebinding check), other hosts must not.
+func TestTunnelHostHeader(t *testing.T) {
+	defer func() { cfg = config{}; tunnelHost = atomic.Value{} }()
+	initBody := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}`
+	post := func(srvURL, host string) int {
+		req, _ := http.NewRequest("POST", srvURL+"/mcp", strings.NewReader(initBody))
+		req.Host = host
+		req.Header.Set("Authorization", "Bearer token-token-token-1")
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	run := func(mode string) *httptest.Server {
+		cfg = config{mode: mode, idle: time.Minute}
+		var last atomic.Int64
+		return httptest.NewServer(newHTTPHandler(newServer(false, nil, false, 0), "token-token-token-1", &last))
+	}
+
+	// LAN: the SDK protection is active (this is what broke the tunnel).
+	lan := run("lan")
+	if c := post(lan.URL, "brave-lion.trycloudflare.com"); c != http.StatusForbidden {
+		t.Fatalf("LAN with foreign Host on loopback: %d", c)
+	}
+	lan.Close()
+
+	remote := run("remoto")
+	defer remote.Close()
+	setTunnelHost("https://brave-lion.trycloudflare.com")
+	if c := post(remote.URL, "brave-lion.trycloudflare.com"); c != http.StatusOK {
+		t.Fatalf("remote via tunnel host: %d", c)
+	}
+	if c := post(remote.URL, "evil.example.com"); c != http.StatusForbidden {
+		t.Fatalf("remote with foreign Host: %d", c)
+	}
+	if c := post(remote.URL, "127.0.0.1"); c != http.StatusOK {
+		t.Fatalf("remote from loopback: %d", c)
 	}
 }

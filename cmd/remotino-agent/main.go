@@ -25,6 +25,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -256,11 +257,7 @@ func main() {
 
 	var lastActivity atomic.Int64
 	lastActivity.Store(time.Now().UnixNano())
-	root := guard(mcp.NewStreamableHTTPHandler(
-		func(r *http.Request) *mcp.Server { return server },
-		// Quick tunnels buffer Server-Sent Events: in remote mode answer with plain JSON.
-		&mcp.StreamableHTTPOptions{SessionTimeout: cfg.idle, JSONResponse: cfg.mode == "remoto"},
-	), cfg.token, &lastActivity)
+	root := newHTTPHandler(server, cfg.token, &lastActivity)
 
 	// Remote mode: temporary Cloudflare tunnel (URL changes on every start).
 	tunnelURL := ""
@@ -279,6 +276,7 @@ func main() {
 		}
 		activeTunnel = t
 		tunnelURL = t.url
+		setTunnelHost(t.url)
 		onExit(func() { stopTunnel(t) })
 	}
 
@@ -357,6 +355,10 @@ func guard(next http.Handler, token string, lastActivity *atomic.Int64) http.Han
 	)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		host := clientIP(r)
+		if !hostAllowed(r) {
+			http.Error(w, `{"error":"invalid host"}`, http.StatusForbidden)
+			return
+		}
 		if !ipAllowed(host) {
 			http.Error(w, `{"error":"forbidden"}`, http.StatusForbidden)
 			return
@@ -603,4 +605,51 @@ func clientIP(r *http.Request) string {
 		}
 	}
 	return host
+}
+
+// newHTTPHandler builds the MCP endpoint with all protections.
+func newHTTPHandler(server *mcp.Server, token string, lastActivity *atomic.Int64) http.Handler {
+	return guard(mcp.NewStreamableHTTPHandler(
+		func(r *http.Request) *mcp.Server { return server },
+		&mcp.StreamableHTTPOptions{
+			SessionTimeout: cfg.idle,
+			// Quick tunnels buffer Server-Sent Events: in remote mode answer with plain JSON.
+			JSONResponse: cfg.mode == "remoto",
+			// Behind the tunnel every request arrives on 127.0.0.1 with the
+			// public Host (xxx.trycloudflare.com), which the SDK's localhost
+			// DNS-rebinding check would reject with 403. In remote mode guard
+			// performs an equivalent check that also accepts the tunnel host.
+			DisableLocalhostProtection: cfg.mode == "remoto",
+		},
+	), token, lastActivity)
+}
+
+// tunnelHost is the public host name of the quick tunnel (remote mode).
+var tunnelHost atomic.Value
+
+func setTunnelHost(rawURL string) {
+	if u, err := url.Parse(rawURL); err == nil && u.Hostname() != "" {
+		tunnelHost.Store(strings.ToLower(u.Hostname()))
+	}
+}
+
+// hostAllowed is the remote-mode replacement for the SDK's DNS-rebinding
+// protection: the Host header must be loopback or the tunnel's own host.
+func hostAllowed(r *http.Request) bool {
+	if cfg.mode != "remoto" {
+		return true // LAN: the SDK's own check stays active
+	}
+	h := r.Host
+	if hh, _, err := net.SplitHostPort(h); err == nil {
+		h = hh
+	}
+	h = strings.ToLower(strings.Trim(h, "[]"))
+	if h == "localhost" {
+		return true
+	}
+	if ip := net.ParseIP(h); ip != nil && ip.IsLoopback() {
+		return true
+	}
+	th, _ := tunnelHost.Load().(string)
+	return th != "" && h == th
 }

@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.0.1 — 2026-12-21
+
+### Fixed
+- **Remote mode: every request was rejected with 403 Forbidden** after the
+  console showed "connected". Behind the tunnel requests reach 127.0.0.1 with
+  the public Host (`xxx.trycloudflare.com`), which the MCP SDK's localhost
+  DNS-rebinding check refused. In remote mode that check is replaced by an
+  equivalent one that accepts only loopback hosts and the tunnel's own host.
+- Release workflow: also runs for tags without the `v` prefix (`2.0.1`), so
+  the zips and checksums are attached to the release.
+
 ## 2.0.0 — 2026-12-19
 
 ### Remote mode
