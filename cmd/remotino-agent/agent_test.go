@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -232,25 +231,26 @@ func TestAdoptTunnelValidation(t *testing.T) {
 	}
 }
 
-// The bundled cloudflared must match the hash embedded at build time.
-func TestBundledCloudflaredVerification(t *testing.T) {
-	self, err := os.Executable()
-	if err != nil {
-		t.Skip(err)
+func TestCloudflaredAsset(t *testing.T) {
+	if a := cloudflaredAsset(); a == "" || strings.Contains(a, "windows-arm64") {
+		t.Fatalf("asset: %q", a)
 	}
-	p := filepath.Join(filepath.Dir(self), cloudflaredExe)
-	defer os.Remove(p)
-	defer func() { cloudflaredSHA256 = "" }()
+}
 
-	os.Remove(p)
-	if _, err := startCloudflared(1); err == nil || !strings.Contains(err.Error(), cloudflaredExe) {
-		t.Fatalf("missing file: %v", err)
+// A cloudflared changed between download and start must not run.
+func TestCloudflaredRecheckBeforeStart(t *testing.T) {
+	dir := t.TempDir() + "/remotino-cf-test"
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
 	}
-	if err := os.WriteFile(p, []byte("not the real cloudflared"), 0o700); err != nil {
-		t.Skip(err)
+	exe := dir + "/cloudflared.exe"
+	if err := os.WriteFile(exe, []byte("swapped"), 0o700); err != nil {
+		t.Fatal(err)
 	}
-	cloudflaredSHA256 = strings.Repeat("0", 64)
-	if _, err := startCloudflared(1); err == nil || !strings.Contains(strings.ToLower(err.Error()), "checksum") {
-		t.Fatalf("tampered file must be refused: %v", err)
+	if _, err := startCloudflared(dir, exe, strings.Repeat("0", 64), 1); err == nil {
+		t.Fatal("a file with a different hash must not start")
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatal("the folder must be removed")
 	}
 }

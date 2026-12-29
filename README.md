@@ -96,7 +96,7 @@ remotino-agent.exe [-mode lan|remoto] [-port 38711] [-token T] [-idle 4h] [-elev
 
 | Option | Meaning |
 |---|---|
-| `-mode` | `lan` (default): LAN only, no download. `remoto` (or `remote`): runs the `cloudflared.exe` bundled in the agent zip (pinned release, SHA-256 checked before it runs, nothing downloaded) and exposes a temporary public URL (Cloudflare quick tunnel, no account, no domain); it stops on exit. The URL stays the same after `request_elevation`. Without `-mode` the agent asks at startup. |
+| `-mode` | `lan` (default): LAN only, no download. `remoto` (or `remote`): at every start downloads the latest cloudflared into a private folder under %TEMP%, verifies it against the SHA-256 in Cloudflare's release notes and exposes a temporary public URL (Cloudflare quick tunnel, no account, no domain); removed on exit. The URL stays the same after `request_elevation`. Without `-mode` the agent asks at startup. |
 | `-token` / `REMOTINO_TOKEN` | Fixed "lab token" (min. 16 chars) instead of a random one-time token. With `labtoken.txt` next to the launcher, you just say "connect to the PC". |
 | `-elevate` | Ask for admin rights at startup. If refused, start anyway with reduced features. |
 | `-fw` | When elevated, add temporary inbound firewall rules (private/domain profiles only) and remove them on exit. |
@@ -119,8 +119,8 @@ Please read [SECURITY.md](SECURITY.md). In short:
   through the encrypted tunnel to the PC. Cloudflare terminates TLS, so it
   could see the traffic. The agent listens on 127.0.0.1 only, always uses a
   one-time token (`labtoken.txt` is ignored), and applies lockout and `-allow`
-  to the caller's real IP. The bundled cloudflared is checked against
-  the SHA-256 embedded at build time before it runs.
+  to the caller's real IP. cloudflared is checked against the SHA-256
+  published in its release notes, and hashed again right before it runs.
 - Browser requests (any `Origin` header) are rejected, which blocks DNS
   rebinding and CSRF. After 10 failed token attempts an IP is locked out for
   one minute, and failed attempts are shown in the console.
@@ -138,8 +138,10 @@ commands looks like a RAT to heuristics. Since 2.0.3 the agent avoids the
 patterns that behaviour engines (e.g. Kaspersky `PDM:Trojan.Win32.Generic`)
 associate with malware: PowerShell is started with a plain, readable command
 line and receives its script on standard input (no `-EncodedCommand`, no
-`-ExecutionPolicy Bypass`), nothing is downloaded and executed at run time,
-and the executables carry version information and a manifest. If an antivirus
+`-ExecutionPolicy Bypass`), and the executables carry version information and
+a manifest. Remote mode still downloads and runs cloudflared at every start:
+if an engine flags that step, use LAN mode on that PC or allow the agent's
+folder. If an antivirus
 still flags it, restore it and report a false positive to the vendor, or sign
 the binaries with a code-signing certificate.
 

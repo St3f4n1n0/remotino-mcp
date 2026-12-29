@@ -67,7 +67,7 @@ Gli esempi di configurazione manuale per Claude Desktop e OpenCode sono nel
 
 | Opzione | Significato |
 |---|---|
-| `-mode` | `lan` (default): solo LAN, nessun download. `remoto` (o `remote`): avvia il `cloudflared.exe` incluso nello zip dell'agent (versione fissa, SHA-256 verificato prima dell'avvio, nessun download) ed espone un URL pubblico temporaneo (tunnel Cloudflare, senza account né dominio); si ferma all'uscita. L'URL resta lo stesso dopo `request_elevation`. Senza `-mode` l'agent lo chiede all'avvio. |
+| `-mode` | `lan` (default): solo LAN, nessun download. `remoto` (o `remote`): a ogni avvio scarica l'ultima versione di cloudflared in una cartella privata sotto %TEMP%, la verifica con lo SHA-256 delle note di rilascio di Cloudflare ed espone un URL pubblico temporaneo (tunnel Cloudflare, senza account né dominio); rimosso all'uscita. L'URL resta lo stesso dopo `request_elevation`. Senza `-mode` l'agent lo chiede all'avvio. |
 | `-token` / `REMOTINO_TOKEN` | Token di laboratorio fisso (almeno 16 caratteri) al posto di quello monouso. Con `labtoken.txt` accanto al launcher basta dire "collegati al PC". |
 | `-elevate` | All'avvio chiede i privilegi di amministratore; se rifiutati parte con funzioni ridotte. |
 | `-fw` | Se elevato, crea regole firewall temporanee (solo reti private e di dominio) e le rimuove all'uscita. |
@@ -90,8 +90,8 @@ Leggi [SECURITY.md](SECURITY.md). In sintesi:
   tunnel cifrato fino al PC. Cloudflare termina il TLS, quindi potrebbe vedere
   il traffico. L'agent ascolta solo su 127.0.0.1, usa sempre un token monouso
   (`labtoken.txt` viene ignorato) e applica blocco dei tentativi e `-allow`
-  all'IP reale di chi si collega. Il cloudflared incluso viene verificato con
-  lo SHA-256 inserito in fase di build prima di essere eseguito.
+  all'IP reale di chi si collega. cloudflared viene verificato con lo SHA-256
+  pubblicato nelle note di rilascio e ricontrollato subito prima dell'avvio.
 - Le richieste dai browser vengono rifiutate, il che blocca DNS rebinding e
   CSRF. Dopo 10 token sbagliati l'IP viene bloccato per un minuto, e i
   tentativi compaiono in console.
@@ -109,8 +109,10 @@ comandi da remoto assomiglia a un RAT per le euristiche. Dalla 2.0.3 l'agent
 evita gli schemi che i motori comportamentali (per esempio Kaspersky
 `PDM:Trojan.Win32.Generic`) associano ai malware: PowerShell parte con una riga
 di comando leggibile e riceve lo script dallo standard input (niente
-`-EncodedCommand` né `-ExecutionPolicy Bypass`), non viene scaricato ed eseguito
-nulla durante l'uso, e gli exe hanno informazioni di versione e manifest. Se un
+`-EncodedCommand` né `-ExecutionPolicy Bypass`), e gli exe hanno informazioni di
+versione e manifest. La modalità remota continua a scaricare ed eseguire
+cloudflared a ogni avvio: se un antivirus segnala quel passaggio, su quel PC usa
+la modalità LAN o consenti la cartella dell'agent. Se un
 antivirus lo blocca ancora, ripristinalo e segnala il falso positivo al
 produttore, oppure firma gli exe con un certificato di firma del codice.
 

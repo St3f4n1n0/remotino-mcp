@@ -37,3 +37,5 @@ func processImagePath(pid int) (string, error) {
 }
 
 func openNoWriteShare(path string) (*os.File, error) { return os.Open(path) }
+
+func lockDownDir(dir string) error { return nil }

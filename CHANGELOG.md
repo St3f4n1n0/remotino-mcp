@@ -3,25 +3,24 @@
 ## 2.0.3 — 2026-12-29
 
 ### Antivirus (Kaspersky `PDM:Trojan.Win32.Generic`)
-The behaviour engine flagged the agent at run time. The agent no longer does
-the things malware typically does:
+The behaviour engine flagged the agent at run time. The agent drops the
+patterns most typical of malware:
 - **PowerShell** is started with a fixed, readable command line and receives
   its script on standard input (UTF-8). No more `-EncodedCommand` and no more
   `-ExecutionPolicy Bypass` in a hidden window. Parameters travel as JSON in a
   literal here-string instead of base64. If a module is blocked by a Restricted
   policy, the call is retried once with `-ExecutionPolicy RemoteSigned`.
-- **No download-and-execute at run time.** cloudflared (pinned to 2026.12.2,
-  x64, Apache-2.0 license included) ships in the agent zip next to
-  `remotino-agent.exe`. Before it runs, it is checked against the SHA-256
-  embedded at build time, through a handle that denies writes until the process
-  starts. The agent zip grows to about 27 MB.
+- Remote mode still downloads the **latest cloudflared at every start**
+  (checked against the SHA-256 in the release notes). It is now hashed again
+  right before it runs, through a handle that denies writes until the process
+  starts.
 - **Version information and manifest** in both executables: product, company,
   description, copyright, `asInvoker`, per-monitor DPI.
 
 ### Tests
 - Every embedded PowerShell script is parsed in CI. The stdin launcher is
   tested with multi-line scripts, Unicode, quotes and errors.
-- New test for the bundled cloudflared check (missing or tampered file).
+- New test: a cloudflared changed between download and start doesn't run.
 
 ## 2.0.2 — 2026-12-21
 
