@@ -35,6 +35,6 @@ jobs:
       - name: govulncheck (built binaries)
         run: |
           go install golang.org/x/vuln/cmd/govulncheck@latest
-          for b in dist/agent/*.exe dist/bridge/*.exe; do
+          for b in dist/agent/remotino-*.exe dist/bridge/*.exe; do
             echo "== $b"; "$(go env GOPATH)/bin/govulncheck" -mode binary "$b"
           done

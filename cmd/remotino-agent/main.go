@@ -266,10 +266,7 @@ func main() {
 		if *tunnelURLFlag != "" {
 			t, err = adoptTunnel(*tunnelURLFlag, *tunnelPIDFlag, *tunnelDirFlag)
 		} else {
-			var dir, exe string
-			if dir, exe, err = downloadCloudflared(); err == nil {
-				t, err = startCloudflared(dir, exe, port)
-			}
+			t, err = startCloudflared(port)
 		}
 		if err != nil {
 			fatalf("%v", err)

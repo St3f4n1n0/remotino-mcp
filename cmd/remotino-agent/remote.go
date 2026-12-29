@@ -1,10 +1,13 @@
 // Copyright (c) 2026 St3f4n1n0
 // SPDX-License-Identifier: MIT
 
-// Remote mode: cloudflared is downloaded at startup (latest release, into a
-// private folder under %TEMP%), verified against the SHA-256 published in the
-// release notes, used to expose the agent through a temporary Cloudflare quick
-// tunnel and removed on exit. No account, no domain, no permanent file.
+// Remote mode: the agent exposes itself through a temporary Cloudflare quick
+// tunnel (no account, no domain). cloudflared.exe ships in the agent's zip,
+// next to remotino-agent.exe, pinned to one release: before running it the
+// agent checks its SHA-256 against the value embedded at build time, through
+// a handle that blocks writes until the process has started. Nothing is
+// downloaded at run time. Only the log goes to a private folder under %TEMP%,
+// removed on exit.
 //
 // When the agent restarts elevated (request_elevation) the running tunnel is
 // handed over to the new instance, so the public URL does not change.
@@ -14,19 +17,24 @@ import (
 	"bufio"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strings"
 	"sync/atomic"
 	"time"
+)
+
+const cloudflaredExe = "cloudflared.exe"
+
+// Set at build time (-ldflags -X) to the bundled release; empty in dev builds.
+var (
+	cloudflaredVersion = ""
+	cloudflaredSHA256  = ""
 )
 
 var cloudflaredURLRe = regexp.MustCompile(`https://[a-z0-9-]+\.trycloudflare\.com`)
@@ -35,7 +43,7 @@ var cloudflaredURLRe = regexp.MustCompile(`https://[a-z0-9-]+\.trycloudflare\.co
 type tunnel struct {
 	url string
 	pid int
-	dir string // private folder with cloudflared.exe and its log
+	dir string // private folder with cloudflared's log
 }
 
 var (
@@ -43,107 +51,22 @@ var (
 	tunnelHandedOff atomic.Bool // set when an elevated instance takes over the tunnel
 )
 
-// cloudflaredAsset returns the release asset for this PC. Cloudflare publishes
-// no native Windows ARM64 build: the x64 one runs under emulation.
-func cloudflaredAsset() string {
-	arch := runtime.GOARCH
-	if runtime.GOOS == "windows" && arch == "arm64" {
-		arch = "amd64"
+// cloudflaredPath returns the bundled cloudflared.exe next to the agent.
+func cloudflaredPath() (string, error) {
+	self, err := os.Executable()
+	if err != nil {
+		return "", err
 	}
-	name := fmt.Sprintf("cloudflared-%s-%s", runtime.GOOS, arch)
-	if runtime.GOOS == "windows" {
-		name += ".exe"
+	p := filepath.Join(filepath.Dir(self), cloudflaredExe)
+	if _, err := os.Stat(p); err != nil {
+		return "", fmt.Errorf(tr("%s non trovato accanto a remotino-agent.exe: la modalità remota richiede il pacchetto completo dello zip",
+			"%s not found next to remotino-agent.exe: remote mode needs the complete zip package"), cloudflaredExe)
 	}
-	return name
+	return p, nil
 }
 
-// downloadCloudflared downloads the latest cloudflared into a new private
-// folder and checks its SHA-256 against the one in the release notes.
-func downloadCloudflared() (dir, exe string, err error) {
-	asset := cloudflaredAsset()
-	client := &http.Client{Timeout: 3 * time.Minute}
-
-	// 1. Release metadata: tag, asset URL and published checksums.
-	req, _ := http.NewRequest("GET", "https://api.github.com/repos/cloudflare/cloudflared/releases/latest", nil)
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("User-Agent", "remotino-agent/"+version)
-	resp, err := client.Do(req)
-	if err != nil {
-		return "", "", fmt.Errorf(tr("GitHub non raggiungibile (serve internet): %v",
-			"GitHub unreachable (internet required): %v"), err)
-	}
-	var rel struct {
-		Tag    string `json:"tag_name"`
-		Body   string `json:"body"`
-		Assets []struct {
-			Name string `json:"name"`
-			URL  string `json:"browser_download_url"`
-		} `json:"assets"`
-	}
-	err = json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&rel)
-	resp.Body.Close()
-	if err != nil || resp.StatusCode != http.StatusOK {
-		return "", "", fmt.Errorf(tr("informazioni sulla release di cloudflared non disponibili (HTTP %d)",
-			"cloudflared release information unavailable (HTTP %d)"), resp.StatusCode)
-	}
-	var assetURL string
-	for _, a := range rel.Assets {
-		if a.Name == asset {
-			assetURL = a.URL
-		}
-	}
-	m := regexp.MustCompile(regexp.QuoteMeta(asset) + `:\s*([0-9a-f]{64})`).FindStringSubmatch(rel.Body)
-	if assetURL == "" || m == nil {
-		return "", "", fmt.Errorf(tr("cloudflared %s: file %s o checksum non trovati nella release",
-			"cloudflared %s: asset %s or checksum not found in the release"), rel.Tag, asset)
-	}
-	want := m[1]
-
-	// 2. Download into a private folder, hashing on the fly.
-	fmt.Println(fmt.Sprintf(tr("Scarico cloudflared %s (~50 MB)...", "Downloading cloudflared %s (~50 MB)..."), rel.Tag))
-	resp, err = client.Get(assetURL)
-	if err != nil {
-		return "", "", fmt.Errorf(tr("download di cloudflared non riuscito: %v", "cloudflared download failed: %v"), err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return "", "", fmt.Errorf(tr("download non riuscito: HTTP %d", "download failed: HTTP %d"), resp.StatusCode)
-	}
-	cleanupStaleTunnelDirs()
-	dir, err = os.MkdirTemp("", "remotino-cf-")
-	if err != nil {
-		return "", "", err
-	}
-	if err := lockDownDir(dir); err != nil {
-		os.RemoveAll(dir)
-		return "", "", fmt.Errorf(tr("protezione della cartella di cloudflared non riuscita: %v",
-			"could not protect the cloudflared folder: %v"), err)
-	}
-	exe = filepath.Join(dir, "cloudflared.exe")
-	f, err := os.Create(exe)
-	if err != nil {
-		os.RemoveAll(dir)
-		return "", "", err
-	}
-	h := sha256.New()
-	_, err = io.Copy(io.MultiWriter(f, h), io.LimitReader(resp.Body, 200<<20))
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil {
-		os.RemoveAll(dir)
-		return "", "", err
-	}
-	if got := hex.EncodeToString(h.Sum(nil)); got != want {
-		os.RemoveAll(dir)
-		return "", "", fmt.Errorf(tr("checksum di cloudflared NON valido (atteso %s, ottenuto %s): file scartato",
-			"cloudflared checksum MISMATCH (expected %s, got %s): file discarded"), want, got)
-	}
-	return dir, exe, nil
-}
-
-// cleanupStaleTunnelDirs removes folders left by crashed sessions (a folder
-// whose cloudflared is still running cannot be deleted and is left alone).
+// cleanupStaleTunnelDirs removes log folders left by crashed sessions (a
+// folder still in use cannot be deleted and is left alone).
 func cleanupStaleTunnelDirs() {
 	old, _ := filepath.Glob(filepath.Join(os.TempDir(), "remotino-cf-*"))
 	for _, d := range old {
@@ -153,19 +76,51 @@ func cleanupStaleTunnelDirs() {
 	}
 }
 
-// startCloudflared starts the quick tunnel to the local port and waits for
-// the public URL. cloudflared writes its log to a file (not a pipe), so it
-// keeps running if this process hands it over to an elevated instance.
-func startCloudflared(dir, exe string, port int) (*tunnel, error) {
+// startCloudflared verifies the bundled cloudflared, starts the quick tunnel to
+// the local port and waits for the public URL. cloudflared writes its log to a
+// file (not a pipe), so it keeps running if this process hands it over to an
+// elevated instance.
+func startCloudflared(port int) (*tunnel, error) {
+	exe, err := cloudflaredPath()
+	if err != nil {
+		return nil, err
+	}
+	// Keep the file open without write/delete sharing from the hash check to
+	// the start of the process: nobody can swap it in between.
+	f, err := openNoWriteShare(exe)
+	if err != nil {
+		return nil, fmt.Errorf(tr("apertura di %s non riuscita: %v", "cannot open %s: %v"), cloudflaredExe, err)
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return nil, err
+	}
+	got := hex.EncodeToString(h.Sum(nil))
+	switch {
+	case cloudflaredSHA256 == "":
+		fmt.Println(tr("ATTENZIONE: build di sviluppo, checksum di cloudflared non verificato",
+			"WARNING: development build, cloudflared checksum not verified"))
+	case !strings.EqualFold(got, cloudflaredSHA256):
+		return nil, fmt.Errorf(tr("checksum di %s NON valido (atteso %s %s, trovato %s): usa il pacchetto originale",
+			"%s checksum MISMATCH (expected %s %s, found %s): use the original package"),
+			cloudflaredExe, cloudflaredVersion, cloudflaredSHA256, got)
+	}
+
+	cleanupStaleTunnelDirs()
+	dir, err := os.MkdirTemp("", "remotino-cf-")
+	if err != nil {
+		return nil, err
+	}
 	logPath := filepath.Join(dir, "cloudflared.log")
 	cmd := exec.Command(exe, "tunnel", "--no-autoupdate", "--logfile", logPath,
 		"--url", fmt.Sprintf("http://127.0.0.1:%d", port))
-	cmd.Stdout, cmd.Stderr = nil, nil
 	hideWindow(cmd)
 	if err := cmd.Start(); err != nil {
 		os.RemoveAll(dir)
 		return nil, fmt.Errorf(tr("avvio di cloudflared non riuscito: %v", "cloudflared start failed: %v"), err)
 	}
+	f.Close()
 	go func() { _ = cmd.Wait() }() // reap the process if it exits
 
 	deadline := time.Now().Add(90 * time.Second)
@@ -198,8 +153,8 @@ func findTunnelURL(logPath string) string {
 	return ""
 }
 
-// stopTunnel terminates cloudflared and removes its folder, unless the tunnel
-// has been handed over to an elevated instance.
+// stopTunnel terminates cloudflared and removes its log folder, unless the
+// tunnel has been handed over to an elevated instance.
 func stopTunnel(t *tunnel) {
 	if t == nil || tunnelHandedOff.Load() {
 		return
@@ -209,7 +164,7 @@ func stopTunnel(t *tunnel) {
 			_ = p.Kill()
 		}
 	}
-	for i := 0; i < 10; i++ { // the executable is locked until the process is gone
+	for i := 0; i < 10; i++ { // the log file is locked until the process is gone
 		if err := os.RemoveAll(t.dir); err == nil {
 			return
 		}
@@ -217,17 +172,19 @@ func stopTunnel(t *tunnel) {
 	}
 }
 
-// ownsProcess checks that pid is still our cloudflared (PIDs are reused):
-// only then may it be killed.
+// ownsProcess checks that pid is still a cloudflared.exe (PIDs are reused):
+// only then may it be killed. The image is compared by name because an
+// elevated instance may see the agent's folder under a different path (a
+// mapped drive becomes a UNC path).
 func (t *tunnel) ownsProcess() bool {
 	img, err := processImagePath(t.pid)
-	return err == nil && strings.EqualFold(filepath.Clean(img), filepath.Join(t.dir, "cloudflared.exe"))
+	return err == nil && strings.EqualFold(filepath.Base(img), cloudflaredExe)
 }
 
 // adoptTunnel takes over a tunnel started by the previous (non-elevated)
 // instance. The parameters come from the command line of an elevated process,
-// so they are validated strictly: the folder must be a remotino-cf-* folder
-// directly under %TEMP% and the PID must belong to its cloudflared.exe.
+// so they are validated strictly: the log folder must be a remotino-cf-*
+// folder directly under %TEMP% and the PID must be a cloudflared.exe.
 func adoptTunnel(url string, pid int, dir string) (*tunnel, error) {
 	dir = filepath.Clean(dir)
 	if !cloudflaredURLRe.MatchString(url) || pid <= 0 ||

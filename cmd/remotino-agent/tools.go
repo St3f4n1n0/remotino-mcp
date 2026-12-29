@@ -6,7 +6,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -98,8 +97,7 @@ func newServer(screen bool, deny map[string]bool, canElevate bool, port int) *mc
 
 type systemInfoIn struct{}
 
-func systemInfo(_ context.Context, _ *mcp.CallToolRequest, _ systemInfoIn) (*mcp.CallToolResult, any, error) {
-	script := `
+const psSystemInfo = `
 $ErrorActionPreference = 'Continue'
 $os = Get-CimInstance Win32_OperatingSystem
 $cs = Get-CimInstance Win32_ComputerSystem
@@ -116,6 +114,9 @@ foreach ($c in (Get-CimInstance Win32_Processor)) {
 "User session: $env:USERNAME from $env:COMPUTERNAME"
 "PowerShell: $($PSVersionTable.PSVersion)"
 `
+
+func systemInfo(_ context.Context, _ *mcp.CallToolRequest, _ systemInfoIn) (*mcp.CallToolResult, any, error) {
+	script := psSystemInfo
 	out, err := runPS(script, 60*time.Second)
 	if err != nil {
 		return nil, nil, err
@@ -133,8 +134,7 @@ foreach ($c in (Get-CimInstance Win32_Processor)) {
 
 type healthReportIn struct{}
 
-func healthReport(_ context.Context, _ *mcp.CallToolRequest, _ healthReportIn) (*mcp.CallToolResult, any, error) {
-	script := `
+const psHealthReport = `
 $ErrorActionPreference = 'Continue'
 
 function Section($name) { "" ; "=== $name ===" }
@@ -177,6 +177,9 @@ try {
   } else { "no relevant events in the last 7 days" }
 } catch { "no events or query error: $_" }
 `
+
+func healthReport(_ context.Context, _ *mcp.CallToolRequest, _ healthReportIn) (*mcp.CallToolResult, any, error) {
+	script := psHealthReport
 	out, err := runPS(script, 180*time.Second)
 	if err != nil {
 		return nil, nil, err
@@ -395,23 +398,43 @@ func runPS(script string, timeout time.Duration) (string, error) {
 
 // runPSFull runs a script and returns stdout and stderr separately.
 func runPSFull(script string, timeout time.Duration) (string, string, error) {
+	stdout, stderr, err := runPSOnce(script, timeout, "")
+	// Windows' default policy (Restricted) may refuse to load a module that a
+	// command needs: retry once with the more permissive policy for this process only.
+	if err != nil && strings.Contains(stderr, "PSSecurityException") {
+		return runPSOnce(script, timeout, "RemoteSigned")
+	}
+	return stdout, stderr, err
+}
+
+// psLauncher is the fixed, readable command line of every PowerShell call: the
+// script itself travels on standard input (UTF-8), never as an encoded
+// argument. Encoded commands with a bypassed execution policy in a hidden
+// window are a classic malware pattern that behaviour-based antivirus engines
+// (e.g. Kaspersky PDM) flag.
+const psLauncher = `$r = New-Object System.IO.StreamReader([Console]::OpenStandardInput(), (New-Object System.Text.UTF8Encoding $false)); ` +
+	`& ([scriptblock]::Create($r.ReadToEnd()))`
+
+func runPSOnce(script string, timeout time.Duration, policy string) (string, string, error) {
 	// Force UTF-8 in output and remove progress stream noise.
-	wrapped := "$ProgressPreference='SilentlyContinue'; [Console]::OutputEncoding=[System.Text.Encoding]::UTF8; " + script
-	enc := base64.StdEncoding.EncodeToString(utf16Bytes(wrapped))
+	full := "$ProgressPreference='SilentlyContinue'\n[Console]::OutputEncoding=[System.Text.Encoding]::UTF8\n" + script
 
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 
-	cmd := shellCommand(ctx,
-		"-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
-		"-EncodedCommand", enc,
-	)
+	args := []string{"-NoProfile", "-NonInteractive"}
+	if policy != "" {
+		args = append(args, "-ExecutionPolicy", policy)
+	}
+	args = append(args, "-Command", psLauncher)
+	cmd := shellCommand(ctx, args...)
 	// No flashing console window.
 	hideWindow(cmd)
 	// If a child process keeps the pipes open after the timeout, don't hang.
 	cmd.WaitDelay = 5 * time.Second
 
 	var stdout, stderr bytes.Buffer
+	cmd.Stdin = strings.NewReader(full)
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 
@@ -420,16 +443,6 @@ func runPSFull(script string, timeout time.Duration) (string, string, error) {
 		return stdout.String(), stderr.String(), fmt.Errorf("timeout after %s (process killed)", timeout)
 	}
 	return stdout.String(), stderr.String(), err
-}
-
-func utf16Bytes(s string) []byte {
-	u := utf16.Encode([]rune(s))
-	b := make([]byte, len(u)*2)
-	for i, v := range u {
-		b[2*i] = byte(v)
-		b[2*i+1] = byte(v >> 8)
-	}
-	return b
 }
 
 // truncate cuts s to max bytes without breaking a UTF-8 character.

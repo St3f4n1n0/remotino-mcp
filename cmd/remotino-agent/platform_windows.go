@@ -143,22 +143,17 @@ func processImagePath(pid int) (string, error) {
 	return windows.UTF16ToString(buf[:size]), nil
 }
 
-// lockDownDir restricts a folder to SYSTEM and Administrators when the agent
-// is elevated: a non-elevated process of the same user (it can write to
-// %TEMP%) must not be able to swap cloudflared.exe before an elevated agent
-// runs it.
-func lockDownDir(dir string) error {
-	if !isAdmin() {
-		return nil
-	}
-	sd, err := windows.SecurityDescriptorFromString("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)")
+// openNoWriteShare opens a file for reading while denying write and delete
+// access to everyone else until it is closed.
+func openNoWriteShare(path string) (*os.File, error) {
+	p, err := windows.UTF16PtrFromString(path)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	dacl, _, err := sd.DACL()
+	h, err := windows.CreateFile(p, windows.GENERIC_READ, windows.FILE_SHARE_READ, nil,
+		windows.OPEN_EXISTING, windows.FILE_ATTRIBUTE_NORMAL, 0)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return windows.SetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT,
-		windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, dacl, nil)
+	return os.NewFile(uintptr(h), path), nil
 }

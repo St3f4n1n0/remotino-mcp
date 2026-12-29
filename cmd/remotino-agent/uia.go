@@ -9,7 +9,6 @@ package main
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -26,12 +25,14 @@ import (
 	"golang.org/x/image/math/fixed"
 )
 
-// psParams prepends the $p variable with the parameters to the script, passed in
-// base64 to avoid any quoting or injection issue.
+// psParams prepends the $p variable with the parameters to the script, passed
+// as JSON in a literal (single-quoted) here-string: no quoting or injection
+// issue and nothing encoded.
 func psParams(params any, script string) string {
+	// json.Marshal never emits a raw newline, so the single-line JSON can't
+	// terminate the here-string early.
 	b, _ := json.Marshal(params)
-	enc := base64.StdEncoding.EncodeToString(b)
-	return fmt.Sprintf("$p = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('%s')) | ConvertFrom-Json\n", enc) + script
+	return "$p = @'\n" + string(b) + "\n'@ | ConvertFrom-Json\n" + script
 }
 
 // Common header: UIA assemblies, foreground window, physical DPI.

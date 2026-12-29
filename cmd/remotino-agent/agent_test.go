@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -166,12 +167,6 @@ func TestTunnelLogParsing(t *testing.T) {
 	}
 }
 
-func TestCloudflaredAsset(t *testing.T) {
-	if a := cloudflaredAsset(); a == "" || strings.Contains(a, "windows-arm64") {
-		t.Fatalf("asset: %q", a)
-	}
-}
-
 // Behind the Cloudflare tunnel requests reach 127.0.0.1 with Host
 // xxx.trycloudflare.com: they must pass in remote mode (bug of 2.0.0: 403
 // from the SDK's localhost DNS-rebinding check), other hosts must not.
@@ -234,5 +229,28 @@ func TestAdoptTunnelValidation(t *testing.T) {
 	// A valid-looking folder whose PID is not its cloudflared.exe (PID reuse).
 	if _, err := adoptTunnel("https://a-b.trycloudflare.com", os.Getpid(), tmp+"/remotino-cf-1"); err == nil {
 		t.Error("foreign process accepted")
+	}
+}
+
+// The bundled cloudflared must match the hash embedded at build time.
+func TestBundledCloudflaredVerification(t *testing.T) {
+	self, err := os.Executable()
+	if err != nil {
+		t.Skip(err)
+	}
+	p := filepath.Join(filepath.Dir(self), cloudflaredExe)
+	defer os.Remove(p)
+	defer func() { cloudflaredSHA256 = "" }()
+
+	os.Remove(p)
+	if _, err := startCloudflared(1); err == nil || !strings.Contains(err.Error(), cloudflaredExe) {
+		t.Fatalf("missing file: %v", err)
+	}
+	if err := os.WriteFile(p, []byte("not the real cloudflared"), 0o700); err != nil {
+		t.Skip(err)
+	}
+	cloudflaredSHA256 = strings.Repeat("0", 64)
+	if _, err := startCloudflared(1); err == nil || !strings.Contains(strings.ToLower(err.Error()), "checksum") {
+		t.Fatalf("tampered file must be refused: %v", err)
 	}
 }

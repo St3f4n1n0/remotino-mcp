@@ -36,4 +36,4 @@ func processImagePath(pid int) (string, error) {
 	return os.Readlink(fmt.Sprintf("/proc/%d/exe", pid))
 }
 
-func lockDownDir(dir string) error { return nil }
+func openNoWriteShare(path string) (*os.File, error) { return os.Open(path) }
